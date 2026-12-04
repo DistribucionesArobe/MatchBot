@@ -2102,24 +2102,48 @@ pega esto y presiona Enter. Copia el token a tu portapapeles automáticamente:
 
 @app.post("/api/panel/playtomic-token")
 async def panel_playtomic_token(request: Request):
-    """Guarda el refresh token (solo superadmin) y prueba la conexión al instante."""
-    from api import auth, playtomic_auth_store as store
+    """Guarda el refresh token y prueba la conexión al instante.
+    Autoriza por login de superadmin (formulario) O por X-Voice-Key /
+    campo 'key' (para captura programática desde el navegador). El token
+    NUNCA pasa por el chat."""
+    from api import auth, voice, playtomic_auth_store as store
     import json as _json
+
+    # ── Autorización ──
     user = auth.current_user(request)
-    if not user or user.get("role") != "superadmin":
-        return HTMLResponse("<h3>❌ Solo el super admin.</h3><a href='/panel'>← Volver</a>",
-                            status_code=403)
-    form = await request.form()
-    raw = (form.get("payload") or "").strip()
+    is_super = bool(user and user.get("role") == "superadmin")
+
+    # Leer cuerpo (JSON o formulario)
     rt = at = None
-    try:
-        obj = _json.loads(raw)
-        rt = (obj.get("refresh_token") or "").strip() or None
-        at = (obj.get("access_token") or "").strip() or None
-    except Exception:
-        # tal vez pegó solo el refresh token suelto
-        if raw and "." in raw and " " not in raw:
-            rt = raw
+    body_key = ""
+    ctype = request.headers.get("content-type", "")
+    if "application/json" in ctype:
+        try:
+            obj = await request.json()
+            rt = (obj.get("refresh_token") or "").strip() or None
+            at = (obj.get("access_token") or "").strip() or None
+            body_key = (obj.get("key") or "").strip()
+        except Exception:
+            pass
+    else:
+        form = await request.form()
+        body_key = (form.get("key") or "").strip()
+        raw = (form.get("payload") or "").strip()
+        try:
+            obj = _json.loads(raw)
+            rt = (obj.get("refresh_token") or "").strip() or None
+            at = (obj.get("access_token") or "").strip() or None
+        except Exception:
+            if raw and "." in raw and " " not in raw:
+                rt = raw
+
+    voice_key = os.getenv("VOICE_API_KEY", "")
+    key_ok = bool(voice_key) and (
+        request.headers.get("X-Voice-Key", "") == voice_key or body_key == voice_key
+    )
+    if not (is_super or key_ok):
+        return JSONResponse({"ok": False, "error": "no autorizado"}, status_code=403)
+
     if not rt:
         return HTMLResponse("<h3>❌ No encontré el token. Vuelve a copiar con el Paso 2.</h3>"
                             "<a href='/panel/playtomic'>← Reintentar</a>", status_code=400)
