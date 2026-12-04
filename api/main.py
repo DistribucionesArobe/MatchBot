@@ -1306,11 +1306,158 @@ async def api_playtomic_debug(date: str = Query(None)):
 # Health check
 # ─────────────────────────────────────────────────────
 
-@app.get("/")
-async def root_redirect():
-    """matchbot.live → panel de administración."""
-    from fastapi.responses import RedirectResponse
-    return RedirectResponse("/panel", status_code=302)
+@app.get("/", response_class=HTMLResponse)
+async def root_client_site():
+    """matchbot.live → página pública de reservas del cliente."""
+    from api import client_site
+    return HTMLResponse(client_site.page())
+
+
+# ─────────── API pública de la cara al cliente (sin Playtomic) ───────────
+async def _notify_club(text: str):
+    """Avisa al WhatsApp del club (reserva en línea, cancelación, etc.)."""
+    try:
+        from whatsapp.sender import send_text
+        from api import settings as st
+        phone_id = os.getenv("PHONE_NUMBER_ID_PADEL", "")
+        token = os.getenv("WHATSAPP_TOKEN", "")
+        to = st.get("tel_avisos", "")
+        if phone_id and token and to:
+            await send_text(phone_id, token, to, text)
+    except Exception as e:
+        logger.warning(f"_notify_club failed: {e}")
+
+
+def _web_dates(n: int = 10) -> list:
+    """Próximos n días (local) en YYYY-MM-DD, empezando hoy."""
+    from datetime import timedelta as _td
+    offset = int(os.getenv("CLUB_UTC_OFFSET", "-6"))
+    today = (datetime.utcnow() + _td(hours=offset)).date()
+    return [(today + _td(days=i)).isoformat() for i in range(n)]
+
+
+@app.get("/api/web/config")
+async def web_config():
+    from api import local_availability as la, settings as st, client_site
+    try:
+        price = st.get_float("precio_respaldo", 0)
+    except Exception:
+        price = 0
+    return JSONResponse({
+        "club": client_site.CLUB_NAME,
+        "sports": la.sports(),
+        "dates": _web_dates(10),
+        "price": price,
+        "cancel_hours": 12,
+    })
+
+
+@app.get("/api/web/availability")
+async def web_availability(date: str = Query(...), sport: str = Query(None)):
+    from api import local_availability as la
+    try:
+        courts = la.availability(date, sport)
+    except Exception as e:
+        return JSONResponse({"courts": [], "error": str(e)[:150]})
+    return JSONResponse({"date": date, "courts": courts})
+
+
+@app.post("/api/web/reservar")
+async def web_reservar(request: Request):
+    from api import local_availability as la, mirror, customers, settings as st
+    import uuid as _uuid
+    from datetime import timedelta as _td
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Datos inválidos"}, status_code=400)
+    court = (body.get("court") or "").strip()
+    start_utc = (body.get("start_utc") or "").strip()
+    dur = int(body.get("duration") or 90)
+    name = (body.get("name") or "").strip()[:80]
+    phone = "".join(c for c in (body.get("phone") or "") if c.isdigit())
+    if not court or not start_utc or len(name) < 2 or len(phone) < 10:
+        return JSONResponse({"ok": False, "error": "Completa nombre y teléfono"}, status_code=400)
+    # Revalidar que siga libre (anti doble reserva)
+    if not la.is_slot_free(court, start_utc, dur):
+        return JSONResponse({"ok": False, "error": "Ese horario se acaba de ocupar. Elige otro."})
+    # Deporte de la cancha
+    sport = "PADEL"
+    for c in la.courts():
+        if c["name"] == court:
+            sport = c["sport"]
+            break
+    try:
+        price = st.get_float("precio_respaldo", 0)
+    except Exception:
+        price = 0
+    match_id = "web-" + _uuid.uuid4().hex[:16]
+    try:
+        mirror.record(match_id=match_id, court=court, sport=sport, start_utc=start_utc,
+                      duration=dur, name=name, phone=phone, price=price,
+                      payment_type="PENDING", source="web", notes="Reserva en línea (cliente)")
+        # fija end_utc para ocupación correcta
+        start_dt = datetime.fromisoformat(start_utc[:19])
+        execute("UPDATE bookings_mirror SET end_utc=%s WHERE match_id=%s",
+                [start_dt + _td(minutes=dur), match_id])
+        customers.touch_booking(phone, source="web")
+        if not customers.registered_name(phone):
+            customers.save_name(phone, name.title(), source="web")
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": "No se pudo guardar. Reintenta."})
+    # Aviso al club
+    try:
+        local = start_dt + _td(hours=int(os.getenv("CLUB_UTC_OFFSET", "-6")))
+        await _notify_club(f"🎾 Nueva reserva en línea\n{name} ({phone})\n{court}\n"
+                           f"{local.strftime('%d/%m %H:%M')} · {dur} min")
+    except Exception:
+        pass
+    return JSONResponse({"ok": True, "match_id": match_id})
+
+
+@app.get("/api/web/mis-reservas")
+async def web_mis_reservas(phone: str = Query(...)):
+    from api import local_availability as la
+    from datetime import datetime as _dt, timedelta as _td
+    rsv = la.my_bookings(phone, include_past=False)
+    cancel_h = 12
+    now = _dt.utcnow()
+    out = []
+    for r in rsv:
+        # can_cancel si falta más que la política
+        start_utc = r["start_local"] - _td(hours=int(os.getenv("CLUB_UTC_OFFSET", "-6")))
+        can = (start_utc - now).total_seconds() > cancel_h * 3600
+        out.append({
+            "match_id": r["match_id"], "court": r["court"],
+            "sport_label": r["sport_label"],
+            "start_local": r["start_local"].strftime("%Y-%m-%dT%H:%M:%S"),
+            "duration": r["duration"], "price": r["price"],
+            "can_cancel": can,
+        })
+    return JSONResponse({"reservas": out})
+
+
+@app.post("/api/web/cancelar")
+async def web_cancelar(request: Request):
+    from api import mirror
+    from datetime import datetime as _dt, timedelta as _td
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Datos inválidos"}, status_code=400)
+    mid = (body.get("match_id") or "").strip()
+    phone = "".join(c for c in (body.get("phone") or "") if c.isdigit())[-10:]
+    if not mid or len(phone) < 10:
+        return JSONResponse({"ok": False, "error": "Datos incompletos"}, status_code=400)
+    row = execute("SELECT phone10, start_utc FROM bookings_mirror WHERE match_id=%s",
+                  [mid], fetch_one=True)
+    if not row or (row["phone10"] or "")[-10:] != phone:
+        return JSONResponse({"ok": False, "error": "Reserva no encontrada"})
+    # política de cancelación
+    if row["start_utc"] and (row["start_utc"] - _dt.utcnow()).total_seconds() < 12 * 3600:
+        return JSONResponse({"ok": False, "error": "Ya es muy tarde para cancelar en línea. Llama al club."})
+    mirror.mark_cancelled(mid)
+    return JSONResponse({"ok": True})
 
 
 @app.get("/panel", response_class=HTMLResponse)

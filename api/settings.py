@@ -38,6 +38,13 @@ DEFAULTS = {
     "paquetes_monedero": lambda: os.getenv("WALLET_PACKAGES", "1000:1300,2000:2300"),
     "tel_avisos": lambda: os.getenv("CLUB_NOTIFY_PHONE", "528342546466"),
     "tel_clases": lambda: os.getenv("CLASS_NOTIFY_PHONE", "528342546466"),
+    "canchas": ("Cancha 1 - Massey Ferguson|PADEL\n"
+                "Cancha 2 - GMC|PADEL\n"
+                "Cancha Techada 3 - Honda Plaza|PADEL\n"
+                "Cancha Techada 4 - Aceromax|PADEL\n"
+                "Cancha Techada 5 - Hospital Providencial|PADEL\n"
+                "Cancha Techada 6 - MG Motor|PADEL\n"
+                "Futbol 1|FOOTBALL7"),
 }
 
 LABELS = {
