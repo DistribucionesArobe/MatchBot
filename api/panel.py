@@ -104,6 +104,77 @@ def _match_row(m: dict) -> dict | None:
     }
 
 
+def _mirror_row(r: dict) -> dict | None:
+    """Normaliza una fila de bookings_mirror para el panel (mismo shape que _match_row)."""
+    start = r.get("start_utc")
+    if not start:
+        return None
+    if isinstance(start, str):
+        start = _parse_dt(start)
+    if not start:
+        return None
+    end = r.get("end_utc")
+    if isinstance(end, str):
+        end = _parse_dt(end)
+    dur = int(r.get("duration") or 0)
+    if not dur and end:
+        dur = int((end - start).total_seconds() // 60)
+    dur = dur or 90
+    start_l = _local(start)
+    name = (r.get("customer_name") or "").strip() or "Reserva"
+    phone = (r.get("phone10") or "")
+    players = name + (f" ({phone})" if phone else "")
+    sport = str(r.get("sport") or "")
+    source = str(r.get("source") or "")
+    price_v = r.get("price")
+    try:
+        price = f"${float(price_v):.0f}" if price_v and float(price_v) > 0 else "—"
+    except (TypeError, ValueError):
+        price = "—"
+    pay = str(r.get("payment_type") or "").upper()
+    lower = name.lower()
+    if "cerrado" in lower or "bloqueo" in lower or "mantenimiento" in lower:
+        kind = "cerrado"
+    elif "clase" in lower or "academia" in lower or "torneo" in lower:
+        kind = "clase"
+    elif "FOOT" in sport.upper() or "FUT" in sport.upper():
+        kind = "futbol"
+    elif source in ("bot", "web", "llamada"):
+        kind = "bot"
+    else:
+        kind = "normal"
+    return {
+        "id": str(r.get("match_id") or ""),
+        "start_l": start_l,
+        "dur": dur,
+        "court": (r.get("court") or "?"),
+        "players": players,
+        "bot": source in ("bot", "web", "llamada"),
+        "paid": pay in ("PAID", "PAGADO"),
+        "price": price,
+        "status": str(r.get("status") or "").upper(),
+        "sport": sport,
+        "kind": kind,
+        "source": source,
+    }
+
+
+def load_mirror_rows() -> list[dict]:
+    """Carga todas las reservas del espejo local (fuente del panel, sin Playtomic)."""
+    from db.database import execute
+    try:
+        rows = execute("""
+            SELECT match_id, court, sport, start_utc, end_utc, duration,
+                   customer_name, phone10, price, payment_type, status, source
+            FROM bookings_mirror
+            ORDER BY start_utc DESC
+        """, fetch_all=True) or []
+    except Exception as e:
+        logger.error(f"load_mirror_rows failed: {e}")
+        return []
+    return [row for row in (_mirror_row(dict(r)) for r in rows) if row]
+
+
 # ─────────────────────────────────────────────────────
 # SECCIONES
 # ─────────────────────────────────────────────────────
@@ -995,23 +1066,20 @@ async def render_panel(playtomic, date_str: str = None, user: dict = None) -> st
     except ValueError:
         day = now_local.date()
 
-    # Datos de Playtomic
-    try:
-        raw = await playtomic.list_matches()
-    except Exception as e:
-        logger.error(f"panel list_matches: {e}")
-        raw = []
-
-    all_rows = [r for r in (_match_row(m) for m in raw) if r]
+    # Datos del espejo LOCAL de MatchBot (ya no dependemos de Playtomic).
+    # Todas las reservas (bot, voz, web, panel y el histórico de Playtomic)
+    # viven en bookings_mirror.
+    all_rows = load_mirror_rows()
     day_rows = [r for r in all_rows if r["start_l"].date() == day and "CANCEL" not in r["status"]]
     upcoming = sorted(
         [r for r in all_rows if r["start_l"].date() >= now_local.date() and "CANCEL" not in r["status"]],
         key=lambda r: r["start_l"],
     )
 
+    # Canchas desde la configuración local (sin Playtomic)
     try:
-        await playtomic._ensure_resource_names()
-        courts = list(playtomic._resource_names.values())
+        from api import local_availability as la
+        courts = [c["name"] for c in la.courts()]
     except Exception:
         courts = sorted({r["court"] for r in day_rows})
 
