@@ -82,15 +82,100 @@ class PlaytomicClient:
         return {"Authorization": f"Bearer {token}"}
 
     # ─── AUTH ───
-    async def login(self) -> bool:
-        """Step 1: Authenticate with email/password → customer token + refresh token.
-        Uses the Manager proxy auth endpoint so the token includes
-        role_tenant_manager / role_activity_manager claims needed for
-        Manager proxy booking creation (price calculation, etc.).
-        Falls back to public API if Manager proxy login fails.
+    async def login_via_refresh(self) -> bool:
+        """Primary auth path (Dec 2026+): use a stored refresh_token to mint a
+        tenant-scoped Manager token via POST /auth/refresh — NO password, so it
+        sidesteps the reCAPTCHA that Playtomic added to /auth/login.
+
+        The refresh token is captured once from a real browser session and kept
+        in the DB (playtomic_tokens). Playtomic rotates it on each use, so we
+        persist the new refresh_token (and the fresh access_token for the next
+        bearer) after every successful refresh.
         """
+        try:
+            from api import playtomic_auth_store as store
+        except Exception as e:
+            logger.error(f"auth store import failed: {e}")
+            return False
+
+        toks = store.get_tokens()
+        rt = (toks.get("refresh_token") or "").strip()
+        at = (toks.get("access_token") or "").strip()
+        if not rt:
+            logger.info("No stored Playtomic refresh_token — cannot use refresh auth path")
+            return False
+
+        payload = {
+            "refresh_token": rt,
+            "requested_user_scopes": [
+                {"scope_type": "TENANT", "scope_id": TENANT_ID, "role": "ROLE_ACTIVITY_MANAGER"},
+                {"scope_type": "TENANT", "scope_id": TENANT_ID, "role": "ROLE_TENANT_MANAGER"},
+            ],
+        }
+        exchange_headers = {
+            "x-requested-with": "com.playtomic.manager 1.299.0+build.5655",
+            "x-authorization-scope": f"tenant:{TENANT_ID}",
+        }
+
+        # Try without bearer first (standard OAuth), then with the stored
+        # access token as bearer (the Manager UI sends Authorization on every
+        # call). Whichever returns an access_token wins.
+        attempts = [("no-bearer", dict(exchange_headers))]
+        if at:
+            h = dict(exchange_headers)
+            h["Authorization"] = f"Bearer {at}"
+            attempts.append(("bearer", h))
+
+        for label, headers in attempts:
+            try:
+                r = await self.client.post(f"{MANAGER_API}/auth/refresh",
+                                           json=payload, headers=headers)
+                if r.status_code != 200:
+                    logger.warning(f"refresh auth ({label}) failed: {r.status_code} {r.text[:200]}")
+                    continue
+                data = r.json()
+                token = data.get("access_token")
+                new_rt = data.get("refresh_token")
+                if not token:
+                    logger.warning(f"refresh auth ({label}) returned no access_token")
+                    continue
+                claims = self._decode_token_claims(token)
+                role_keys = [k for k in claims.keys() if k.startswith("role")]
+                scopes = claims.get("scopes", []) or []
+                has_write = any(str(s).startswith("UP_") for s in scopes)
+
+                # This token is tenant-scoped → use it for BOTH customer and
+                # tenant operations.
+                self.token = token
+                self.tenant_token = token
+                self.refresh_token = new_rt or rt
+                self.user_id = claims.get("user_id") or claims.get("sub")
+                self._tenant_token_claims = {
+                    "aud": claims.get("aud"), "scopes": scopes,
+                    "roles": role_keys, "role_values": {k: claims.get(k) for k in role_keys},
+                    "via": f"refresh auth ({label})",
+                }
+                # Persist rotated refresh token + fresh access token (next bearer)
+                store.save_tokens(refresh_token=(new_rt or rt), access_token=token)
+                logger.info(f"Playtomic auth via refresh OK ({label}) — roles={role_keys} write={has_write}")
+                return True
+            except Exception as e:
+                logger.warning(f"refresh auth ({label}) error: {e}")
+
+        logger.error("Playtomic refresh auth failed on all attempts")
+        return False
+
+    async def login(self) -> bool:
+        """Authenticate. Primary path = stored refresh token (no captcha).
+        Fallback = legacy email/password login (now blocked by reCAPTCHA, kept
+        only in case Playtomic reverts).
+        """
+        # Primary: refresh-token path (no password, no captcha)
+        if await self.login_via_refresh():
+            return True
+
         if not PLAYTOMIC_EMAIL or not PLAYTOMIC_PASSWORD:
-            logger.error("PLAYTOMIC_EMAIL / PLAYTOMIC_PASSWORD not set")
+            logger.error("PLAYTOMIC_EMAIL / PLAYTOMIC_PASSWORD not set and no refresh token")
             return False
 
         # Payload / endpoint formats, newest first.
@@ -168,6 +253,11 @@ class PlaytomicClient:
         Manager-proxy booking creation (price calculation, payment info).
         Falls back to public API if Manager proxy fails.
         """
+        # If the refresh-auth path already produced a valid tenant token, use it
+        # — don't rotate the refresh token again.
+        if self.tenant_token and not self._token_expiring(self.tenant_token):
+            return True
+
         if not self.refresh_token:
             logger.error("No refresh token available for tenant token exchange")
             return False

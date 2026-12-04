@@ -95,6 +95,9 @@ async def startup():
         from api import tournaments
         tournaments.ensure_table()
         logger.info("🏆 Tournaments table ready")
+        from api import playtomic_auth_store
+        playtomic_auth_store.ensure_table()
+        logger.info("🔑 Playtomic token store ready")
     except Exception as e:
         logger.warning(f"Loyalty tables init failed: {e}")
     asyncio.create_task(_loyalty_loop())
@@ -1109,6 +1112,18 @@ async def api_playtomic_debug(date: str = Query(None)):
     api = "https://manager.playtomic.io/api"
     results = {"code_version": "v28-auth-versionless", "date": date, "tenant_id": tenant_id}
 
+    # Stored refresh-token status (new captcha-free auth path)
+    try:
+        from api import playtomic_auth_store as _store
+        _t = _store.get_tokens()
+        results["stored_token"] = {
+            "has_refresh": bool(_t.get("refresh_token")),
+            "has_access": bool(_t.get("access_token")),
+            "updated_at": str(_t.get("updated_at")) if _t.get("updated_at") else None,
+        }
+    except Exception as e:
+        results["stored_token_error"] = str(e)[:150]
+
     # Show bot auth status
     results["bot_logged_in"] = playtomic.token is not None
     results["bot_user_id"] = playtomic.user_id
@@ -2026,6 +2041,106 @@ async def panel_reset_admin(request: Request):
                 "msg": "Superadmin 'alejandro' recreado con la password de SUPERADMIN_PASSWORD (o la voice key)"}
     except Exception as e:
         return {"ok": False, "error": str(e)[:300]}
+
+
+@app.get("/panel/playtomic", response_class=HTMLResponse)
+async def panel_playtomic_page(request: Request):
+    """Página (solo superadmin) para pegar el refresh token de Playtomic."""
+    from api import auth, playtomic_auth_store as store
+    user = auth.current_user(request)
+    if not user or user.get("role") != "superadmin":
+        return HTMLResponse("<h3>❌ Solo el super admin.</h3><a href='/panel'>← Volver</a>",
+                            status_code=403)
+    toks = store.get_tokens()
+    estado = "⚠️ Sin token guardado todavía."
+    if toks.get("refresh_token"):
+        upd = toks.get("updated_at")
+        estado = f"✅ Hay un token guardado (actualizado: {upd})."
+    snippet = (
+        "copy((()=>{try{const p=JSON.parse(localStorage.getItem('playtomic:auth'));"
+        "const rt=p.refreshToken&&p.refreshToken.value;"
+        "const at=Object.values(p.accessTokens.customer||{})[0];"
+        "return JSON.stringify({refresh_token:rt,access_token:at&&at.value});}"
+        "catch(e){return 'ERROR: abre primero manager.playtomic.io y vuelve a intentar';}})())"
+    )
+    html = f"""<!doctype html><html lang=es><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Conectar Playtomic — MatchBot</title>
+<style>
+body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:720px;margin:0 auto;padding:20px;color:#1c2b2b;background:#f6f8f8}}
+h2{{color:#0b6b5f}} .card{{background:#fff;border:1px solid #dde;border-radius:12px;padding:18px;margin:14px 0}}
+code,pre{{background:#0b1f1d;color:#9fe;padding:10px;border-radius:8px;display:block;white-space:pre-wrap;word-break:break-all;font-size:12px}}
+textarea{{width:100%;min-height:90px;font-size:16px;border:1px solid #cdd;border-radius:8px;padding:10px;box-sizing:border-box}}
+button{{background:#0b6b5f;color:#fff;border:0;border-radius:10px;padding:12px 18px;font-size:16px;font-weight:600;cursor:pointer}}
+.est{{font-size:15px;padding:10px;border-radius:8px;background:#eef6f4}}
+ol li{{margin:8px 0;line-height:1.4}}
+a{{color:#0b6b5f}}
+</style></head><body>
+<h2>🎾 Conectar el bot con Playtomic</h2>
+<div class="est">{estado}</div>
+<div class="card">
+<b>Por qué:</b> Playtomic agregó una verificación anti-robot en su inicio de sesión,
+así que el bot ya no puede entrar con contraseña. En vez de eso usa un "token" que
+tú tomas una sola vez de tu sesión de Playtomic. Dura ~2 meses y se renueva solo.
+</div>
+<div class="card">
+<b>Paso 1.</b> Abre <a href="https://manager.playtomic.io" target="_blank">manager.playtomic.io</a>
+en otra pestaña y asegúrate de haber iniciado sesión.<br><br>
+<b>Paso 2.</b> En ESA pestaña abre la consola (clic derecho → Inspeccionar → pestaña "Console"),
+pega esto y presiona Enter. Copia el token a tu portapapeles automáticamente:
+<pre>{snippet}</pre>
+<b>Paso 3.</b> Regresa aquí, pega (Cmd+V) en el recuadro y guarda:
+<form method="post" action="/api/panel/playtomic-token">
+<textarea name="payload" placeholder='Pega aquí lo que copiaste (empieza con {{"refresh_token":...)'></textarea>
+<br><br><button type="submit">Guardar y probar conexión</button>
+</form>
+</div>
+<p><a href="/panel">← Volver al panel</a></p>
+</body></html>"""
+    return HTMLResponse(html)
+
+
+@app.post("/api/panel/playtomic-token")
+async def panel_playtomic_token(request: Request):
+    """Guarda el refresh token (solo superadmin) y prueba la conexión al instante."""
+    from api import auth, playtomic_auth_store as store
+    import json as _json
+    user = auth.current_user(request)
+    if not user or user.get("role") != "superadmin":
+        return HTMLResponse("<h3>❌ Solo el super admin.</h3><a href='/panel'>← Volver</a>",
+                            status_code=403)
+    form = await request.form()
+    raw = (form.get("payload") or "").strip()
+    rt = at = None
+    try:
+        obj = _json.loads(raw)
+        rt = (obj.get("refresh_token") or "").strip() or None
+        at = (obj.get("access_token") or "").strip() or None
+    except Exception:
+        # tal vez pegó solo el refresh token suelto
+        if raw and "." in raw and " " not in raw:
+            rt = raw
+    if not rt:
+        return HTMLResponse("<h3>❌ No encontré el token. Vuelve a copiar con el Paso 2.</h3>"
+                            "<a href='/panel/playtomic'>← Reintentar</a>", status_code=400)
+    store.save_tokens(refresh_token=rt, access_token=at, note=f"seed {user.get('username')}")
+    # Probar de inmediato
+    playtomic.token = None
+    playtomic.tenant_token = None
+    ok = await playtomic.login_via_refresh()
+    if ok:
+        claims = getattr(playtomic, "_tenant_token_claims", {})
+        roles = claims.get("roles", [])
+        return HTMLResponse(
+            "<h3>✅ ¡Conectado! El bot ya puede usar Playtomic otra vez.</h3>"
+            f"<p>Permisos del token: {', '.join(roles) or 'básicos'}</p>"
+            "<p>Ya puedes reservar por WhatsApp y el panel. El espejo se sincroniza solo.</p>"
+            "<a href='/panel'>← Volver al panel</a>")
+    return HTMLResponse(
+        "<h3>⚠️ Guardé el token pero la conexión de prueba falló.</h3>"
+        "<p>Puede que el token ya estuviera vencido. Vuelve a hacer el Paso 2 "
+        "(recién sacado de Playtomic) y pégalo de nuevo.</p>"
+        "<a href='/panel/playtomic'>← Reintentar</a>", status_code=502)
 
 
 @app.post("/api/panel/users")
