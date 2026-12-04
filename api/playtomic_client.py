@@ -46,6 +46,7 @@ class PlaytomicClient:
         self.refresh_token: Optional[str] = None
         self.user_id: Optional[str] = None
         self._available_scopes: list = []  # scopes returned by versionless login
+        self._last_refresh_debug: dict = {}  # diagnostics: last refresh-auth attempt
         self.client = httpx.AsyncClient(
             timeout=15.0,
             http2=True,
@@ -126,10 +127,14 @@ class PlaytomicClient:
             h["Authorization"] = f"Bearer {at}"
             attempts.append(("bearer", h))
 
+        self._last_refresh_debug = {"rt_len": len(rt), "at_len": len(at)}
         for label, headers in attempts:
             try:
                 r = await self.client.post(f"{MANAGER_API}/auth/refresh",
                                            json=payload, headers=headers)
+                self._last_refresh_debug[label] = {
+                    "status": r.status_code, "body": r.text[:250],
+                }
                 if r.status_code != 200:
                     logger.warning(f"refresh auth ({label}) failed: {r.status_code} {r.text[:200]}")
                     continue
@@ -137,6 +142,7 @@ class PlaytomicClient:
                 token = data.get("access_token")
                 new_rt = data.get("refresh_token")
                 if not token:
+                    self._last_refresh_debug[label]["note"] = "200 but no access_token"
                     logger.warning(f"refresh auth ({label}) returned no access_token")
                     continue
                 claims = self._decode_token_claims(token)
@@ -160,6 +166,7 @@ class PlaytomicClient:
                 logger.info(f"Playtomic auth via refresh OK ({label}) — roles={role_keys} write={has_write}")
                 return True
             except Exception as e:
+                self._last_refresh_debug[label] = {"error": str(e)[:200]}
                 logger.warning(f"refresh auth ({label}) error: {e}")
 
         logger.error("Playtomic refresh auth failed on all attempts")

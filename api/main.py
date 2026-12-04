@@ -1124,6 +1124,15 @@ async def api_playtomic_debug(date: str = Query(None)):
     except Exception as e:
         results["stored_token_error"] = str(e)[:150]
 
+    # Force a refresh-auth attempt and capture its raw diagnostics
+    try:
+        playtomic.token = None
+        playtomic.tenant_token = None
+        await playtomic.login_via_refresh()
+        results["refresh_debug"] = getattr(playtomic, "_last_refresh_debug", {})
+    except Exception as e:
+        results["refresh_debug_error"] = str(e)[:200]
+
     # Show bot auth status
     results["bot_logged_in"] = playtomic.token is not None
     results["bot_user_id"] = playtomic.user_id
