@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import asyncio
+import os
 from datetime import date, datetime
 from typing import Optional
 from collections import defaultdict
@@ -38,6 +39,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Archivos estáticos (logo, foto de portada del cliente, etc.)
+try:
+    from fastapi.staticfiles import StaticFiles
+    _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+    os.makedirs(_STATIC_DIR, exist_ok=True)
+    app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
+except Exception as _e:
+    logging.getLogger("matchbot").warning(f"static mount failed: {_e}")
 
 # ─── Message dedup & buffering (from CotizaExpress pattern) ───
 _processed_msgs: dict[str, float] = {}
@@ -1343,12 +1353,28 @@ async def web_config():
         price = st.get_float("precio_respaldo", 0)
     except Exception:
         price = 0
+    # Logo / foto de portada: setting (URL o /static/...) o archivo en /static
+    logo = st.get("logo_url", "")
+    hero = st.get("hero_url", "")
+    sdir = os.path.join(os.path.dirname(__file__), "static")
+    if not logo:
+        for ext in ("png", "jpg", "jpeg", "webp"):
+            if os.path.exists(os.path.join(sdir, f"logo.{ext}")):
+                logo = f"/static/logo.{ext}"
+                break
+    if not hero:
+        for ext in ("jpg", "jpeg", "png", "webp"):
+            if os.path.exists(os.path.join(sdir, f"hero.{ext}")):
+                hero = f"/static/hero.{ext}"
+                break
     return JSONResponse({
         "club": client_site.CLUB_NAME,
         "sports": la.sports(),
         "dates": _web_dates(10),
         "price": price,
         "cancel_hours": 12,
+        "logo": logo,
+        "hero": hero,
     })
 
 
