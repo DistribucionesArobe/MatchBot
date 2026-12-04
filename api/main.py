@@ -1115,30 +1115,60 @@ async def api_playtomic_debug(date: str = Query(None)):
     results["bot_resource_names"] = playtomic._resource_names
     results["bot_resource_sports"] = playtomic._resource_sports
 
-    # Try login now if not logged in
+    # Try login now if not logged in. Probe BOTH auth endpoints server-side
+    # with the REAL credentials so we can see which one Playtomic accepts.
+    # On success we only report "OK" + the response keys — never token values.
     if not playtomic.token:
+        email = os.getenv("PLAYTOMIC_EMAIL", "")
+        pwd = os.getenv("PLAYTOMIC_PASSWORD", "")
+
+        def _safe(r):
+            if r.status_code == 200:
+                try:
+                    return {"status": 200, "keys": list(r.json().keys())}
+                except Exception:
+                    return {"status": 200, "keys": "non-json"}
+            return {"status": r.status_code, "response": r.text[:200]}
+
+        login_probes = {}
+        # a) NEW versionless, plain creds
         try:
-            login_url = f"{api}/v3/auth/login"
-            login_r = await playtomic.client.post(login_url, json={
-                "email": os.getenv("PLAYTOMIC_EMAIL", ""),
-                "password": "***",  # masked
-                # New Aug-2026 contract: scopes required at login
+            login_probes["versionless_plain"] = _safe(await playtomic.client.post(
+                f"{api}/auth/login", json={"email": email, "password": pwd}))
+        except Exception as e:
+            login_probes["versionless_plain"] = {"error": str(e)[:150]}
+        # b) NEW versionless, with customer scope
+        try:
+            login_probes["versionless_custscope"] = _safe(await playtomic.client.post(
+                f"{api}/auth/login", json={"email": email, "password": pwd,
+                "requested_user_scopes": [{"scope_type": "CUSTOMER", "scope_id": None, "role": "ROLE_CUSTOMER"}]}))
+        except Exception as e:
+            login_probes["versionless_custscope"] = {"error": str(e)[:150]}
+        # c) OLD v3 for comparison
+        try:
+            login_probes["v3_scopes"] = _safe(await playtomic.client.post(
+                f"{api}/v3/auth/login", json={"email": email, "password": pwd,
                 "requested_user_scopes": [
                     {"role": "ROLE_ACTIVITY_MANAGER", "scope_id": tenant_id},
-                    {"role": "ROLE_TENANT_MANAGER", "scope_id": tenant_id},
-                ],
-            })
-            results["login_test"] = {
-                "url": login_url,
-                "status": login_r.status_code,
-                "response": login_r.text[:300],
-                "email_set": bool(os.getenv("PLAYTOMIC_EMAIL")),
-                "password_set": bool(os.getenv("PLAYTOMIC_PASSWORD")),
-            }
-            # Also try the real login
+                    {"role": "ROLE_TENANT_MANAGER", "scope_id": tenant_id}]}))
+        except Exception as e:
+            login_probes["v3_scopes"] = {"error": str(e)[:150]}
+
+        results["login_probes"] = login_probes
+        results["email_set"] = bool(email)
+        results["password_set"] = bool(pwd)
+
+        # Run the real login() path and the tenant-token exchange
+        try:
             login_ok = await playtomic.login()
             results["login_retry"] = login_ok
             results["bot_logged_in_after_retry"] = playtomic.token is not None
+            if playtomic.token:
+                c = playtomic._decode_token_claims(playtomic.token)
+                results["login_token_roles"] = [k for k in c.keys() if k.startswith("role")]
+                results["login_available_scopes"] = getattr(playtomic, "_available_scopes", [])
+                tok_ok = await playtomic.get_tenant_token()
+                results["tenant_exchange_ok"] = tok_ok
         except Exception as e:
             results["login_test_error"] = str(e)
 
