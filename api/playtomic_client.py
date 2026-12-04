@@ -2,10 +2,13 @@
 Playtomic API Client for MatchBot
 Handles: authentication, availability queries, booking creation.
 
-Auth flow (reverse-engineered from manager.playtomic.io):
-  1. POST /v3/auth/login  → customer access_token + refresh_token
-  2. POST /v3/auth/token  → tenant-scoped access_token (needed for bookings)
-  3. POST /v1/matches      → creates booking with tenant token
+Auth flow (reverse-engineered from manager.playtomic.io, updated 2026-12-04):
+  1. POST /auth/login    → customer access_token + refresh_token (versionless)
+  2. POST /auth/refresh  → tenant-scoped access_token (needed for bookings)
+  3. POST /v1/matches    → creates booking with tenant token
+  (Playtomic dropped the /v3 version prefix on auth in Dec 2026; the old
+   /v3/auth/login now returns 400 LOGIN_NOT_COMPLETED. Legacy paths kept
+   as fallbacks below.)
 
 IMPORTANT: Playtomic API returns times in UTC.
   Cd. Victoria (Tamaulipas) = UTC-6 (CST).
@@ -42,6 +45,7 @@ class PlaytomicClient:
         self.tenant_token: Optional[str] = None    # tenant-scoped token (for bookings)
         self.refresh_token: Optional[str] = None
         self.user_id: Optional[str] = None
+        self._available_scopes: list = []  # scopes returned by versionless login
         self.client = httpx.AsyncClient(
             timeout=15.0,
             http2=True,
@@ -89,11 +93,23 @@ class PlaytomicClient:
             logger.error("PLAYTOMIC_EMAIL / PLAYTOMIC_PASSWORD not set")
             return False
 
-        # Payload formats, newest first. Playtomic changed the contract
-        # in Aug 2026: login now requires requested_user_scopes and
-        # rejects the old audience-based payload with INVALID_TOKEN_SCOPE.
-        payloads = [
-            ("requested_user_scopes", {
+        # Payload / endpoint formats, newest first.
+        #
+        # Dec 2026: Playtomic DROPPED the version prefix on auth. The live
+        # Manager now authenticates at the VERSIONLESS /auth/login with just
+        # {email, password} (no requested_user_scopes at login — the login
+        # token is CUSTOMER-scoped; the tenant scope is obtained afterwards
+        # via /auth/refresh). The old /v3/auth/login now returns
+        # 400 LOGIN_NOT_COMPLETED. Confirmed from manager.playtomic.io on
+        # 2026-12-04 (versionless /auth/login → 401 on bad creds = live;
+        # /v3/auth/login → 400 Bad Request = dead).
+        attempts = [
+            ("versionless", f"{MANAGER_API}/auth/login", {
+                "email": PLAYTOMIC_EMAIL,
+                "password": PLAYTOMIC_PASSWORD,
+            }),
+            # ── Legacy fallbacks (pre-Dec 2026) ──
+            ("v3 requested_user_scopes", f"{MANAGER_API}/v3/auth/login", {
                 "email": PLAYTOMIC_EMAIL,
                 "password": PLAYTOMIC_PASSWORD,
                 "requested_user_scopes": [
@@ -101,25 +117,25 @@ class PlaytomicClient:
                     {"role": "ROLE_TENANT_MANAGER", "scope_id": TENANT_ID},
                 ],
             }),
-            ("legacy audience", {
+            ("v3 legacy audience", f"{MANAGER_API}/v3/auth/login", {
                 "email": PLAYTOMIC_EMAIL,
                 "password": PLAYTOMIC_PASSWORD,
                 "audience": "com.playtomic.manager",
             }),
         ]
 
-        for fmt_label, payload in payloads:
+        for fmt_label, url, payload in attempts:
             try:
-                logger.info(f"Attempting login ({fmt_label}) via {MANAGER_API}/v3/auth/login")
-                r = await self.client.post(
-                    f"{MANAGER_API}/v3/auth/login",
-                    json=payload,
-                )
+                logger.info(f"Attempting login ({fmt_label}) via {url}")
+                r = await self.client.post(url, json=payload)
                 if r.status_code == 200:
                     data = r.json()
                     self.token = data.get("access_token")
                     self.refresh_token = data.get("refresh_token")
                     self.user_id = data.get("user_id")
+                    # New contract returns the available scopes so we know
+                    # which tenants this login can be upgraded to.
+                    self._available_scopes = data.get("available_scopes", []) or []
                     logger.info(f"Playtomic login OK ({fmt_label}) — user_id: {self.user_id}")
 
                     # If the login token already carries UP_* write scopes
@@ -171,6 +187,52 @@ class PlaytomicClient:
             "x-requested-with": "com.playtomic.manager 1.299.0+build.5655",
             "x-authorization-scope": f"tenant:{TENANT_ID}",
         }
+
+        # ── Attempt NEW (Dec 2026): versionless /auth/refresh with scope objects ──
+        # The live Manager mints the tenant-scoped token here. Login gives a
+        # CUSTOMER token + refresh_token; this call upgrades it to a token that
+        # carries ROLE_TENANT_MANAGER / ROLE_ACTIVITY_MANAGER for our tenant.
+        # Confirmed endpoint from manager.playtomic.io network trace 2026-12-04.
+        try:
+            new_payload = {
+                "refresh_token": self.refresh_token,
+                "requested_user_scopes": [
+                    {"scope_type": "TENANT", "scope_id": TENANT_ID, "role": "ROLE_ACTIVITY_MANAGER"},
+                    {"scope_type": "TENANT", "scope_id": TENANT_ID, "role": "ROLE_TENANT_MANAGER"},
+                ],
+            }
+            logger.info(f"Requesting tenant token via versionless {MANAGER_API}/auth/refresh")
+            r = await self.client.post(
+                f"{MANAGER_API}/auth/refresh",
+                json=new_payload,
+                headers=exchange_headers,
+            )
+            if r.status_code == 200:
+                data = r.json()
+                candidate = data.get("access_token")
+                new_rt = data.get("refresh_token")
+                if new_rt:
+                    self.refresh_token = new_rt
+                claims = self._decode_token_claims(candidate)
+                scopes = claims.get("scopes", []) or []
+                role_keys = [k for k in claims.keys() if k.startswith("role")]
+                has_write = any(str(s).startswith("UP_") for s in scopes)
+                logger.info(f"versionless /auth/refresh: roles={role_keys} write={has_write}")
+                if candidate and (role_keys or has_write):
+                    self.tenant_token = candidate
+                    self._tenant_token_claims = {
+                        "aud": claims.get("aud"),
+                        "scopes": scopes,
+                        "roles": role_keys,
+                        "role_values": {k: claims.get(k) for k in role_keys},
+                        "via": "versionless /auth/refresh",
+                    }
+                    logger.info("Tenant token obtained via versionless /auth/refresh")
+                    return True
+            else:
+                logger.warning(f"versionless /auth/refresh failed: {r.status_code} {r.text[:300]}")
+        except Exception as e:
+            logger.warning(f"versionless /auth/refresh error: {e}")
 
         # ── Attempt 0: USER_PERMISSION mode (captured from Manager UI 2026-07-20) ──
         # This is THE exchange format the real Manager uses. It returns a
