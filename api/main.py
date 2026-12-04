@@ -2150,7 +2150,8 @@ async def panel_playtomic_token(request: Request):
     if not rt:
         return HTMLResponse("<h3>❌ No encontré el token. Vuelve a copiar con el Paso 2.</h3>"
                             "<a href='/panel/playtomic'>← Reintentar</a>", status_code=400)
-    store.save_tokens(refresh_token=rt, access_token=at, note=f"seed {user.get('username')}")
+    _who = (user or {}).get("username") or "voice-key"
+    store.save_tokens(refresh_token=rt, access_token=at, note=f"seed {_who}")
     # Probar de inmediato
     playtomic.token = None
     playtomic.tenant_token = None
