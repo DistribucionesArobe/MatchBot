@@ -2113,19 +2113,12 @@ async def panel_playtomic_token(request: Request):
     user = auth.current_user(request)
     is_super = bool(user and user.get("role") == "superadmin")
 
-    # Leer cuerpo (JSON o formulario)
+    # Leer cuerpo. Aceptamos 3 formas: JSON, formulario (campo payload), o
+    # cuerpo crudo text/plain con un JSON dentro (captura cross-origin opaca).
     rt = at = None
     body_key = ""
     ctype = request.headers.get("content-type", "")
-    if "application/json" in ctype:
-        try:
-            obj = await request.json()
-            rt = (obj.get("refresh_token") or "").strip() or None
-            at = (obj.get("access_token") or "").strip() or None
-            body_key = (obj.get("key") or "").strip()
-        except Exception:
-            pass
-    else:
+    if "application/x-www-form-urlencoded" in ctype or "multipart/form-data" in ctype:
         form = await request.form()
         body_key = (form.get("key") or "").strip()
         raw = (form.get("payload") or "").strip()
@@ -2136,6 +2129,16 @@ async def panel_playtomic_token(request: Request):
         except Exception:
             if raw and "." in raw and " " not in raw:
                 rt = raw
+    else:
+        # JSON o text/plain con JSON crudo
+        try:
+            raw_bytes = await request.body()
+            obj = _json.loads(raw_bytes.decode("utf-8", "ignore"))
+            rt = (obj.get("refresh_token") or "").strip() or None
+            at = (obj.get("access_token") or "").strip() or None
+            body_key = (obj.get("key") or "").strip()
+        except Exception:
+            pass
 
     voice_key = os.getenv("VOICE_API_KEY", "")
     key_ok = bool(voice_key) and (
