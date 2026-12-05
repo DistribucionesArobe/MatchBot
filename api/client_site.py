@@ -84,6 +84,7 @@ section.on{display:block;animation:fade .25s}
 .time{background:#f3f8f6;border:1.5px solid var(--line);border-radius:11px;color:var(--ink);
   padding:10px 14px;font-size:14px;font-weight:800;cursor:pointer;transition:.12s}
 .time:active{transform:scale(.95);background:var(--green);color:#fff;border-color:var(--green)}
+.time small{display:block;font-size:11px;font-weight:700;color:var(--green);margin-top:1px}
 .empty{text-align:center;color:var(--muted);padding:48px 16px;font-size:15px}
 .empty .big{font-size:44px;margin-bottom:8px}
 .spin{text-align:center;padding:40px;color:var(--muted)}
@@ -236,22 +237,24 @@ async function loadCourts(){
   var data;
   try{data=await (await fetch('/api/web/availability?date='+SEL.date+'&sport='+SEL.sport)).json();}
   catch(e){box.innerHTML='<div class="empty">No se pudo cargar. Reintenta.</div>';return;}
+  if(data.closed){box.innerHTML='<div class="empty"><div class="big">🚫</div><b>Cerrado'+(data.reason?' · '+data.reason:'')+'</b><br>Ese día el club no abre. Elige otro.</div>';return;}
   var courts=(data.courts||[]).filter(function(c){return c.slots.length});
   if(!courts.length){box.innerHTML='<div class="empty"><div class="big">🗓️</div>No hay horarios libres ese día.<br>Prueba otro.</div>';return;}
   box.innerHTML='';
   courts.forEach(function(c){
     var el=document.createElement('div');el.className='court';
     var times=c.slots.map(function(s){
-      return '<button class="time" onclick=\'pick('+JSON.stringify(c.name)+','+JSON.stringify(s.start_utc)+','+JSON.stringify(s.time)+','+s.duration+')\'>'+s.time+'</button>';
+      var pr=(s.price&&s.price>0)?('<small>$'+Math.round(s.price)+'</small>'):'';
+      return '<button class="time" onclick=\'pick('+JSON.stringify(c.name)+','+JSON.stringify(s.start_utc)+','+JSON.stringify(s.time)+','+s.duration+','+(s.price||0)+')\'>'+s.time+pr+'</button>';
     }).join('');
     el.innerHTML='<h3>'+c.name+' <span class="sport">'+c.sport_label+'</span></h3><div class="times">'+times+'</div>';
     box.appendChild(el);
   });
 }
 
-function pick(court,start,time,dur){
+function pick(court,start,time,dur,price){
   SEL.court=court;SEL.start=start;SEL.time=time;SEL.dur=dur;
-  var dt=new Date(SEL.date+'T12:00:00');var price=CFG.price||0;
+  var dt=new Date(SEL.date+'T12:00:00');price=price||CFG.price||0;
   document.getElementById('sh-sum').innerHTML='<b>'+court+'</b>'+DOW[dt.getDay()]+' '+dt.getDate()+' '+
     MONTHS[dt.getMonth()]+' · '+time+' h · '+dur+' min'+(price>0?(' · '+money(price)):'');
   var sp=localStorage.getItem('mb_phone'),sn=localStorage.getItem('mb_name');

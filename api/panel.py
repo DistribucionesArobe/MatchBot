@@ -1020,8 +1020,18 @@ def config_html() -> str:
         + inp("precio_respaldo", "number") + inp("precio_clase", "number")
         + '<h4>💰 Monedero</h4>'
         + inp("paquetes_monedero", "text", wide=True)
+        + '<h4>🎾 Canchas (una por línea: <code>Nombre|DEPORTE</code>)</h4>'
+        + '<label class="wide">Canchas del club'
+        + f'<textarea name="canchas" rows="8" style="width:100%;font-size:15px;'
+          f'padding:10px;border:1.5px solid #e3ece8;border-radius:10px;font-family:monospace">'
+          f'{_esc(v.get("canchas",""))}</textarea></label>'
+        + '<p class="hint">Deportes: PADEL o FOOTBALL7. Ej: <code>Cancha 1 - Massey Ferguson|PADEL</code></p>'
         + '<h4>📱 Teléfonos de aviso</h4>'
         + inp("tel_avisos") + inp("tel_clases")
+        + '<h4>📄 Más ajustes</h4>'
+        + '<p class="hint"><a href="/panel/festivos">📅 Días festivos / cierres</a> · '
+          '<a href="/panel/precios">💲 Precios por día y hora</a> · '
+          '<a href="/panel/recurrentes">🔁 Reservas fijas</a></p>'
         + '<div style="margin-top:0.8rem"><button type="submit" class="savebtn">'
           'Guardar configuración</button></div>'
         '</form>'

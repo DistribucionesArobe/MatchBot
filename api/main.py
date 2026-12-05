@@ -111,6 +111,11 @@ async def startup():
         from api import recurring
         recurring.ensure_table()
         logger.info("🔁 Recurring rules table ready")
+        from api import holidays
+        holidays.ensure_table()
+        from api import pricing
+        pricing.ensure_table()
+        logger.info("📅💲 Holidays + pricing tables ready")
     except Exception as e:
         logger.warning(f"Loyalty tables init failed: {e}")
     asyncio.create_task(_loyalty_loop())
@@ -1383,8 +1388,11 @@ async def web_config():
 
 @app.get("/api/web/availability")
 async def web_availability(date: str = Query(...), sport: str = Query(None)):
-    from api import local_availability as la
+    from api import local_availability as la, holidays
     try:
+        closed, reason = holidays.is_closed(date)
+        if closed:
+            return JSONResponse({"date": date, "courts": [], "closed": True, "reason": reason})
         courts = la.availability(date, sport)
     except Exception as e:
         return JSONResponse({"courts": [], "error": str(e)[:150]})
@@ -1417,9 +1425,12 @@ async def web_reservar(request: Request):
             sport = c["sport"]
             break
     try:
-        price = st.get_float("precio_respaldo", 0)
+        from api import pricing
+        from datetime import datetime as _dt2, timedelta as _td2
+        _loc = _dt2.fromisoformat(start_utc[:19]) + _td2(hours=int(os.getenv("CLUB_UTC_OFFSET", "-6")))
+        price = pricing.price_for(court, _loc, dur)
     except Exception:
-        price = 0
+        price = st.get_float("precio_respaldo", 0)
     match_id = "web-" + _uuid.uuid4().hex[:16]
     try:
         mirror.record(match_id=match_id, court=court, sport=sport, start_utc=start_utc,
@@ -1593,9 +1604,13 @@ async def panel_create_booking(request: Request, ajax: int = Query(0)):
         return HTMLResponse(f"<h3>😕 Ese horario se acaba de ocupar.</h3>{back}", status_code=502)
 
     try:
-        price = st.get_float("precio_respaldo", 0) or float(os.getenv("FALLBACK_PRICE", "300"))
+        from api import pricing
+        price = pricing.price_for(court, local_dt, duration)
     except Exception:
-        price = float(os.getenv("FALLBACK_PRICE", "300"))
+        try:
+            price = st.get_float("precio_respaldo", 0) or float(os.getenv("FALLBACK_PRICE", "300"))
+        except Exception:
+            price = float(os.getenv("FALLBACK_PRICE", "300"))
 
     cobro_txt = ("PAGO ÚNICO" if cobro == "single"
                  else f"DIVIDIDO entre {players} (${price/max(players,1):.0f} c/u)")
@@ -2172,6 +2187,90 @@ async def panel_recurrente_cancel(request: Request):
         rid = 0
     recurring.cancel_rule(rid)
     return RedirectResponse("/panel/recurrentes?ok=1&msg=Serie cancelada", status_code=302)
+
+
+@app.get("/panel/precios", response_class=HTMLResponse)
+async def panel_precios_page(request: Request):
+    from api import auth, pricing
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    return HTMLResponse(pricing.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.post("/api/panel/precio")
+async def panel_precio_add(request: Request):
+    from api import auth, pricing
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    form = await request.form()
+    res = pricing.add(
+        name=form.get("name", ""), courts=form.getlist("courts"),
+        weekdays=form.getlist("weekdays"), time_start=form.get("time_start", ""),
+        time_end=form.get("time_end", ""), price=form.get("price", ""),
+        date_start=form.get("date_start", ""), date_end=form.get("date_end", ""))
+    if res.get("ok"):
+        return RedirectResponse("/panel/precios?ok=1&msg=Precio guardado", status_code=302)
+    return RedirectResponse(f"/panel/precios?ok=0&msg={res.get('error','Error')}", status_code=302)
+
+
+@app.post("/api/panel/precio/borrar")
+async def panel_precio_del(request: Request):
+    from api import auth, pricing
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    form = await request.form()
+    try:
+        pricing.delete(int(form.get("id") or 0))
+    except ValueError:
+        pass
+    return RedirectResponse("/panel/precios?ok=1&msg=Regla quitada", status_code=302)
+
+
+@app.get("/panel/festivos", response_class=HTMLResponse)
+async def panel_festivos_page(request: Request):
+    from api import auth, holidays
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    return HTMLResponse(holidays.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.post("/api/panel/festivo")
+async def panel_festivo_add(request: Request):
+    from api import auth, holidays
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    form = await request.form()
+    res = holidays.add(form.get("name", ""), form.get("start_date", ""), form.get("end_date", ""))
+    if res.get("ok"):
+        return RedirectResponse("/panel/festivos?ok=1&msg=Fecha cerrada", status_code=302)
+    return RedirectResponse(f"/panel/festivos?ok=0&msg={res.get('error','Error')}", status_code=302)
+
+
+@app.post("/api/panel/festivo/borrar")
+async def panel_festivo_del(request: Request):
+    from api import auth, holidays
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    form = await request.form()
+    try:
+        holidays.delete(int(form.get("id") or 0))
+    except ValueError:
+        pass
+    return RedirectResponse("/panel/festivos?ok=1&msg=Día quitado", status_code=302)
 
 
 @app.get("/api/debug/apunto")

@@ -103,6 +103,15 @@ def availability(date_str: str, sport: str = None) -> list[dict]:
     """Canchas con sus horas libres para la fecha (y deporte opcional).
     Devuelve [{name, sport, sport_label, slots:[{time, start_local, start_utc,
     duration}]}]. Solo horas futuras."""
+    # Días festivos / cierres: ese día no se ofrecen horarios
+    try:
+        from api import holidays
+        closed, _ = holidays.is_closed(date_str)
+        if closed:
+            return []
+    except Exception:
+        pass
+
     try:
         wd = datetime.fromisoformat(date_str).weekday()
         open_min, close_min = app_settings.club_hours(wd)
@@ -126,11 +135,17 @@ def availability(date_str: str, sport: str = None) -> list[dict]:
             if start_utc > now_utc:
                 overlap = any(s < end_utc and e > start_utc for s, e in court_busy)
                 if not overlap:
+                    try:
+                        from api import pricing
+                        price = pricing.price_for(c["name"], local_dt, DUR_DEFAULT)
+                    except Exception:
+                        price = 0
                     slots.append({
                         "time": f"{hh:02d}:{mm:02d}",
                         "start_local": local_dt.strftime("%Y-%m-%dT%H:%M:%S"),
                         "start_utc": start_utc.strftime("%Y-%m-%dT%H:%M:%S"),
                         "duration": DUR_DEFAULT,
+                        "price": price,
                     })
             t += STEP
         result.append({**c, "slots": slots})
