@@ -2365,9 +2365,19 @@ async def mirror_status():
                   fetch_one=True) or {}
     by_src = execute("SELECT source, COUNT(*) AS n FROM bookings_mirror GROUP BY source",
                      fetch_all=True) or []
+    # Cobertura de lo sincronizado desde Playtomic
+    pt = execute("""SELECT MIN(start_utc) AS primero, MAX(start_utc) AS ultimo,
+                           MAX(updated_at) AS ultima_sync
+                    FROM bookings_mirror WHERE source='playtomic-sync'""",
+                 fetch_one=True) or {}
     return {"total": int(row.get("n") or 0),
             "ultima_actualizacion": str(row.get("last") or ""),
-            "por_fuente": {r["source"]: int(r["n"]) for r in by_src}}
+            "por_fuente": {r["source"]: int(r["n"]) for r in by_src},
+            "playtomic_cobertura": {
+                "primera_reserva": str(pt.get("primero") or ""),
+                "ultima_reserva": str(pt.get("ultimo") or ""),
+                "ultima_sincronizacion": str(pt.get("ultima_sync") or ""),
+            }}
 
 
 @app.post("/api/mirror/sync")

@@ -713,7 +713,11 @@ section.visible { display:block; }
     <h1 id="title">📅 Calendario</h1>
     <div class="datenav">
       <a href="/panel?date=%PREV%">←</a>
-      <span class="cur">%DATELABEL%</span>
+      <span class="cur" style="position:relative;cursor:pointer" title="Toca para elegir fecha">📅 %DATELABEL%
+        <input type="date" value="%DAYISO%" aria-label="Elegir fecha"
+          onchange="if(this.value)location='/panel?date='+this.value"
+          style="position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;cursor:pointer">
+      </span>
       <a href="/panel?date=%NEXT%">→</a>
       <a href="/panel">Hoy</a>
     </div>
