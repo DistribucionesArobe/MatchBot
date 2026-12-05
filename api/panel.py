@@ -994,6 +994,34 @@ def torneos_html() -> str:
     return form + tabla
 
 
+def config_page_html() -> str:
+    """Página de Configuración propia (standalone, con su botón en el menú)."""
+    inner = config_html()
+    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Configuración — MatchBot</title>
+<style>
+:root{{--green:#2fa84a;--green-d:#1f7a37;--ink:#143024;--muted:#6a807c;--line:#e3ece8}}
+*{{box-sizing:border-box}}
+body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f1f6f3;color:var(--ink);margin:0;padding:0 0 50px;line-height:1.45}}
+header{{background:linear-gradient(130deg,#2fa84a,#2a86aa);color:#fff;padding:18px 20px;border-bottom:4px solid #c9a23c}}
+header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.9;font-size:14px;text-decoration:none}}
+.wrap{{max-width:720px;margin:0 auto;padding:0 16px}}
+.configform{{background:#fff;border-radius:16px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:20px;margin:16px 0}}
+.configform h3{{font-size:18px;margin:0 0 4px;color:var(--green-d)}}
+.configform h4{{font-size:15px;margin:20px 0 8px;color:var(--ink);border-top:1px solid var(--line);padding-top:16px}}
+.configform label{{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:10px 0 4px}}
+.configform input,.configform textarea{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;font-family:inherit}}
+.configform input[type=time],.configform input[type=number]{{width:auto;min-width:140px}}
+.hint{{font-size:13px;color:var(--muted)}} .hint a{{color:var(--green-d);font-weight:700}}
+code{{background:#eef7f3;padding:1px 5px;border-radius:5px;font-size:13px}}
+.savebtn{{background:var(--green);color:#fff;border:0;border-radius:12px;padding:14px 22px;font-size:16px;font-weight:800;cursor:pointer}}
+</style></head><body>
+<header><div class="wrap"><a href="/panel">← Panel</a><h1>⚙️ Configuración del club</h1></div></header>
+<div class="wrap">{inner}</div>
+</body></html>"""
+
+
 def config_html() -> str:
     """⚙️ Configuración (solo superadmin): horarios, precios, monedero, teléfonos."""
     try:
@@ -1102,8 +1130,8 @@ async def render_panel(playtomic, date_str: str = None, user: dict = None) -> st
         label = "Hoy · " + label
 
     is_super = bool(user and user.get("role") == "superadmin")
-    nav_usuarios = ('<div class="nav-item" data-s="usuarios">👤 Usuarios</div>'
-                    '<div class="nav-item" data-s="config">⚙️ Configuración</div>'
+    nav_usuarios = ('<a class="nav-item" href="/panel/config">⚙️ Configuración</a>'
+                    '<div class="nav-item" data-s="usuarios">👤 Usuarios</div>'
                     if is_super else "")
     userchip = ""
     if user:

@@ -2189,6 +2189,19 @@ async def panel_recurrente_cancel(request: Request):
     return RedirectResponse("/panel/recurrentes?ok=1&msg=Serie cancelada", status_code=302)
 
 
+@app.get("/panel/config", response_class=HTMLResponse)
+async def panel_config_page(request: Request):
+    from api import auth, panel
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    if user.get("role") != "superadmin":
+        return HTMLResponse("<h3>❌ Solo el super admin.</h3><a href='/panel'>← Volver</a>",
+                            status_code=403)
+    return HTMLResponse(panel.config_page_html())
+
+
 @app.get("/panel/precios", response_class=HTMLResponse)
 async def panel_precios_page(request: Request):
     from api import auth, pricing
