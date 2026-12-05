@@ -1008,11 +1008,18 @@ def config_page_html() -> str:
     def _v(k, d=""):
         return _esc(v.get(k, d))
 
-    # Filas de horario por día
+    # Filas de horario por día (con interruptor de Cerrado)
     day_rows = ""
     for i, d in enumerate(DOW):
+        cerrado = v.get(f"h_d{i}_cerrado") == "1"
+        chk = " checked" if cerrado else ""
+        closed_cls = " closed" if cerrado else ""
         day_rows += (
-            f'<div class="dayrow"><div class="dayname">{d}</div>'
+            f'<div class="dayrow{closed_cls}" id="dr{i}">'
+            f'<div class="dayhead"><div class="dayname">{d}</div>'
+            f'<label class="switch"><input type="checkbox" name="h_d{i}_cerrado" value="1"{chk} '
+            f'onchange="document.getElementById(\'dr{i}\').classList.toggle(\'closed\',this.checked)">'
+            f'<span>Cerrado</span></label></div>'
             f'<div class="daytimes">'
             f'<label>Abre<input type="time" name="h_d{i}_abre" value="{_v(f"h_d{i}_abre","06:30")}"></label>'
             f'<span class="dash">–</span>'
@@ -1023,7 +1030,7 @@ def config_page_html() -> str:
 <meta name=viewport content="width=device-width, initial-scale=1">
 <title>Configuración — MatchBot</title>
 <style>
-:root{{--green:#2fa84a;--green-d:#1f7a37;--blue:#2a86aa;--ink:#143024;--muted:#6a807c;--line:#e8efec}}
+:root{{--green:#2fa84a;--green-d:#1f7a37;--blue:#2a86aa;--ink:#143024;--muted:#6a807c;--line:#e8efec;--danger:#c0392b}}
 *{{box-sizing:border-box}}
 body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef4f1;color:var(--ink);margin:0;padding:0 0 90px;line-height:1.45}}
 header{{background:linear-gradient(130deg,#2fa84a,#2a86aa);color:#fff;padding:18px 20px;border-bottom:4px solid #c9a23c}}
@@ -1032,13 +1039,18 @@ header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.92;font-size:
 .card{{background:#fff;border-radius:18px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:20px;margin:16px 0}}
 .card h2{{font-size:17px;margin:0 0 4px;color:var(--green-d);display:flex;align-items:center;gap:8px}}
 .card .sub{{font-size:13px;color:var(--muted);margin:0 0 14px}}
-.dayrow{{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}}
+.dayrow{{padding:12px 0;border-top:1px solid var(--line)}}
 .dayrow:first-of-type{{border-top:0}}
-.dayname{{font-weight:800;font-size:15px;min-width:92px}}
+.dayhead{{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}}
+.dayname{{font-weight:800;font-size:15px}}
+.switch{{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer}}
+.switch input{{width:18px;height:18px;accent-color:var(--danger,#c0392b)}}
 .daytimes{{display:flex;align-items:flex-end;gap:8px}}
 .daytimes label{{display:flex;flex-direction:column;font-size:11px;font-weight:700;color:var(--muted);gap:3px}}
 .daytimes input{{font-size:16px;padding:9px 10px;border:1.5px solid var(--line);border-radius:10px;background:#fff}}
 .dash{{padding-bottom:9px;color:var(--muted);font-weight:700}}
+.dayrow.closed .daytimes{{opacity:.35;pointer-events:none}}
+.dayrow.closed .dayname::after{{content:" · Cerrado";color:var(--danger,#c0392b);font-size:12px;font-weight:700}}
 .fld{{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 5px;text-transform:uppercase;letter-spacing:.3px}}
 input.t,textarea.t{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;font-family:inherit}}
 textarea.t{{font-family:ui-monospace,Menlo,monospace;font-size:14px}}

@@ -114,6 +114,8 @@ def availability(date_str: str, sport: str = None) -> list[dict]:
 
     try:
         wd = datetime.fromisoformat(date_str).weekday()
+        if app_settings.is_day_closed(wd):
+            return []
         open_min, close_min = app_settings.club_hours(wd)
     except Exception:
         open_min, close_min = 390, 1410

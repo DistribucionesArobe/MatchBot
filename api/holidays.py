@@ -20,24 +20,46 @@ def ensure_table():
             name TEXT,
             start_date DATE,
             end_date DATE,
+            annual BOOLEAN DEFAULT FALSE,
+            month INT,
+            day INT,
             created_at TIMESTAMP DEFAULT NOW()
         )
     """)
+    # Columnas nuevas para tablas que ya existían
+    for col, ddl in (("annual", "BOOLEAN DEFAULT FALSE"), ("month", "INT"), ("day", "INT")):
+        try:
+            execute(f"ALTER TABLE holidays ADD COLUMN IF NOT EXISTS {col} {ddl}")
+        except Exception:
+            pass
 
 
-def add(name: str, start_date: str, end_date: str = "") -> dict:
+def add(name: str, start_date: str, end_date: str = "", annual: bool = False) -> dict:
     ensure_table()
     name = (name or "").strip()[:80] or "Cerrado"
     try:
         sd = date_cls.fromisoformat(start_date)
-        ed = date_cls.fromisoformat(end_date) if end_date else sd
     except Exception:
         return {"ok": False, "error": "Fecha inválida"}
+    if annual:
+        # Se repite cada año: guardamos día y mes
+        try:
+            execute("""INSERT INTO holidays (name, annual, month, day)
+                       VALUES (%s, TRUE, %s, %s)""", [name, sd.month, sd.day])
+        except Exception as e:
+            logger.error(f"holidays.add annual failed: {e}")
+            return {"ok": False, "error": "No se pudo guardar"}
+        return {"ok": True}
+    # Cierre temporal por rango
+    try:
+        ed = date_cls.fromisoformat(end_date) if end_date else sd
+    except Exception:
+        ed = sd
     if ed < sd:
         ed = sd
     try:
-        execute("INSERT INTO holidays (name, start_date, end_date) VALUES (%s,%s,%s)",
-                [name, sd, ed])
+        execute("""INSERT INTO holidays (name, start_date, end_date, annual)
+                   VALUES (%s,%s,%s,FALSE)""", [name, sd, ed])
     except Exception as e:
         logger.error(f"holidays.add failed: {e}")
         return {"ok": False, "error": "No se pudo guardar"}
@@ -78,9 +100,12 @@ def page_html(msg: str = "", ok: bool = True) -> str:
     if rows:
         items = ""
         for r in rows:
-            rango = fmt(r["start_date"])
-            if r.get("end_date") and r["end_date"] != r["start_date"]:
-                rango += " → " + fmt(r["end_date"])
+            if r.get("annual"):
+                rango = f'{r.get("day")} {MESES[int(r.get("month") or 1)]} · cada año 🔁'
+            else:
+                rango = fmt(r["start_date"])
+                if r.get("end_date") and r["end_date"] != r["start_date"]:
+                    rango += " → " + fmt(r["end_date"])
             items += (f'<div class="rule"><div class="rule-h"><b>{_esc(r["name"])}</b></div>'
                       f'<div class="rule-d">📅 {rango}</div>'
                       f'<form method="post" action="/api/panel/festivo/borrar" '
@@ -111,6 +136,8 @@ label.fld{{display:block;font-size:13px;font-weight:700;color:var(--muted);margi
 input{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff}}
 .row{{display:flex;gap:10px}}.row>div{{flex:1}}
 .hint{{font-size:13px;color:var(--muted);margin:6px 0 0}}
+.ckbig{{display:flex;align-items:center;gap:10px;background:#eef7f3;border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;margin:12px 0;font-size:15px;font-weight:700;cursor:pointer}}
+.ckbig input{{width:22px;height:22px;accent-color:var(--green)}}
 .btn{{display:block;width:100%;background:var(--green);color:#fff;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;margin-top:16px}}
 .rule{{border:1px solid var(--line);border-left:5px solid var(--danger);border-radius:12px;padding:14px;margin:10px 0}}
 .rule-h{{font-size:16px}}.rule-d{{color:var(--muted);font-size:14px;margin-top:3px}}
@@ -126,12 +153,15 @@ input{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);bor
 <h2>Cerrar una fecha</h2>
 <form method="post" action="/api/panel/festivo">
   <label class="fld">Motivo</label>
-  <input type="text" name="name" placeholder="Ej. Navidad, mantenimiento, frío" required>
+  <input type="text" name="name" placeholder="Ej. Navidad, Año Nuevo, mantenimiento" required>
+  <label class="ckbig"><input type="checkbox" name="annual" value="1" checked
+    onchange="document.getElementById('endwrap').style.display=this.checked?'none':'block'">
+    <span>🔁 Se repite cada año (ej. 25 dic, 1 ene)</span></label>
   <div class="row">
-    <div><label class="fld">Desde</label><input type="date" name="start_date" value="{today}" required></div>
-    <div><label class="fld">Hasta (opcional)</label><input type="date" name="end_date"></div>
+    <div><label class="fld">Fecha</label><input type="date" name="start_date" value="{today}" required></div>
+    <div id="endwrap" style="display:none"><label class="fld">Hasta (solo cierre temporal)</label><input type="date" name="end_date"></div>
   </div>
-  <p class="hint">Deja "Hasta" vacío para cerrar un solo día. Ese día no se ofrecerán horarios ni en el bot ni en la página del cliente.</p>
+  <p class="hint">Si marcas "cada año", solo cuenta el <b>día y el mes</b> (se repite siempre). Desmárcalo para un cierre temporal con fechas exactas (ej. frío este fin de semana).</p>
   <button class="btn" type="submit">Cerrar esta fecha</button>
 </form>
 </div>
@@ -149,9 +179,10 @@ def is_closed(date_str: str) -> tuple[bool, str]:
     try:
         row = execute("""
             SELECT name FROM holidays
-            WHERE start_date <= %s AND end_date >= %s
-            ORDER BY start_date LIMIT 1
-        """, [d, d], fetch_one=True)
+            WHERE (COALESCE(annual,FALSE)=TRUE AND month=%s AND day=%s)
+               OR (COALESCE(annual,FALSE)=FALSE AND start_date <= %s AND end_date >= %s)
+            LIMIT 1
+        """, [d.month, d.day, d, d], fetch_one=True)
     except Exception as e:
         logger.error(f"holidays.is_closed failed: {e}")
         return (False, "")

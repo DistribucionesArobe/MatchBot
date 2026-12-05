@@ -2130,9 +2130,12 @@ async def panel_save_settings(request: Request):
         if key in form:
             st.set_value(key, str(form.get(key) or ""))
             saved.append(key)
-    return HTMLResponse(f"<h3>✅ Configuración guardada ({len(saved)} valores).</h3>"
-                        f"<p>Los cambios aplican en ~1 minuto.</p>"
-                        f"<a href='/panel'>← Volver al panel</a>")
+    # Checkboxes "Cerrado": si NO vienen en el form = destildado = abrir ese día
+    for i in range(7):
+        k = f"h_d{i}_cerrado"
+        st.set_value(k, "1" if form.get(k) else "")
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse("/panel/config", status_code=302)
 
 
 @app.get("/panel/recurrentes", response_class=HTMLResponse)
@@ -2265,7 +2268,8 @@ async def panel_festivo_add(request: Request):
     if not user:
         return RedirectResponse("/panel/login", status_code=302)
     form = await request.form()
-    res = holidays.add(form.get("name", ""), form.get("start_date", ""), form.get("end_date", ""))
+    res = holidays.add(form.get("name", ""), form.get("start_date", ""),
+                       form.get("end_date", ""), annual=bool(form.get("annual")))
     if res.get("ok"):
         return RedirectResponse("/panel/festivos?ok=1&msg=Fecha cerrada", status_code=302)
     return RedirectResponse(f"/panel/festivos?ok=0&msg={res.get('error','Error')}", status_code=302)

@@ -35,6 +35,9 @@ DEFAULTS = {
     "h_d4_abre": "06:30", "h_d4_cierra": "23:30",
     "h_d5_abre": "07:30", "h_d5_cierra": "21:00",
     "h_d6_abre": "07:30", "h_d6_cierra": "21:30",
+    # Día cerrado ("1" = cerrado todo el día)
+    "h_d0_cerrado": "", "h_d1_cerrado": "", "h_d2_cerrado": "",
+    "h_d3_cerrado": "", "h_d4_cerrado": "", "h_d5_cerrado": "", "h_d6_cerrado": "",
     # Claves viejas (compatibilidad / respaldo)
     "h_lv_abre": "06:30",
     "h_lv_cierra": "23:30",
@@ -142,6 +145,11 @@ def club_hours(weekday: int) -> tuple[int, int]:
                 _hhmm_to_min(get("h_sab_cierra"), 1260))
     return (_hhmm_to_min(get("h_dom_abre"), 450),
             _hhmm_to_min(get("h_dom_cierra"), 1290))
+
+
+def is_day_closed(weekday: int) -> bool:
+    """True si ese día de la semana está marcado como cerrado."""
+    return get(f"h_d{weekday}_cerrado") == "1"
 
 
 def all_values() -> dict:
