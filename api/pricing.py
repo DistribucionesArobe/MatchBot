@@ -33,10 +33,15 @@ def ensure_table():
             date_start DATE,
             date_end DATE,
             price NUMERIC(10,2),
+            pct_off NUMERIC(5,2),
             active BOOLEAN DEFAULT TRUE,
             created_at TIMESTAMP DEFAULT NOW()
         )
     """)
+    try:
+        execute("ALTER TABLE price_rules ADD COLUMN IF NOT EXISTS pct_off NUMERIC(5,2)")
+    except Exception:
+        pass
 
 
 def _min(hhmm: str, default: int) -> int:
@@ -48,15 +53,24 @@ def _min(hhmm: str, default: int) -> int:
 
 
 def add(name, courts, weekdays, time_start, time_end, price,
-        date_start="", date_end="") -> dict:
+        date_start="", date_end="", pct_off=None) -> dict:
     ensure_table()
     name = (name or "").strip()[:80] or "Franja"
     courts = ",".join([c for c in (courts or []) if c])
     weekdays = ",".join(str(int(w)) for w in (weekdays or []))
-    try:
-        price = float(price)
-    except (TypeError, ValueError):
-        return {"ok": False, "error": "Precio inválido"}
+    # ¿Descuento % o precio fijo?
+    pct = None
+    if pct_off not in (None, "", 0, "0"):
+        try:
+            pct = float(pct_off)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Descuento inválido"}
+        price_v = None
+    else:
+        try:
+            price_v = float(price)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Precio inválido"}
     ds = de = None
     try:
         if date_start:
@@ -67,10 +81,10 @@ def add(name, courts, weekdays, time_start, time_end, price,
         return {"ok": False, "error": "Fecha inválida"}
     try:
         execute("""INSERT INTO price_rules
-            (name,courts,weekdays,time_start,time_end,date_start,date_end,price)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (name,courts,weekdays,time_start,time_end,date_start,date_end,price,pct_off)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             [name, courts, weekdays, (time_start or "00:00")[:5],
-             (time_end or "23:59")[:5], ds, de, price])
+             (time_end or "23:59")[:5], ds, de, price_v, pct])
     except Exception as e:
         logger.error(f"pricing.add failed: {e}")
         return {"ok": False, "error": "No se pudo guardar"}
@@ -118,39 +132,59 @@ def price_for(court: str, local_dt: datetime, duration: int = 90) -> float:
     wd = local_dt.weekday()
     minute = local_dt.hour * 60 + local_dt.minute
     day = local_dt.date()
-    best = None
-    best_dated = False
-    best_created = None
-    for r in rows:
+
+    def _matches(r):
         courts = [c for c in str(r.get("courts") or "").split(",") if c]
         if courts and court not in courts:
-            continue
+            return False
         wds = [int(w) for w in str(r.get("weekdays") or "").split(",") if w != ""]
         if wds and wd not in wds:
-            continue
+            return False
         ts = _min(r.get("time_start"), 0)
         te = _min(r.get("time_end"), 24 * 60)
         if not (ts <= minute < te):
+            return False
+        ds, de = r.get("date_start"), r.get("date_end")
+        if ds and day < ds:
+            return False
+        if de and day > de:
+            return False
+        return True
+
+    best = None
+    best_dated = False
+    best_created = None
+    best_discount = 0.0
+    for r in rows:
+        if not _matches(r):
             continue
+        pct = r.get("pct_off")
+        if pct not in (None, ""):
+            # Regla de descuento %: tomamos el mayor
+            try:
+                best_discount = max(best_discount, float(pct))
+            except (TypeError, ValueError):
+                pass
+            continue
+        # Regla de precio fijo: prioridad por fechas y recencia
         ds, de = r.get("date_start"), r.get("date_end")
         has_dates = bool(ds or de)
-        if ds and day < ds:
-            continue
-        if de and day > de:
-            continue
-        # Prioridad: con fechas gana; luego el más reciente
         created = r.get("created_at")
         if best is None or (has_dates and not best_dated) or \
            (has_dates == best_dated and created and best_created and created > best_created):
             best = r
             best_dated = has_dates
             best_created = created
-    if best is None:
-        return fallback
-    try:
-        return float(best.get("price") or fallback)
-    except (TypeError, ValueError):
-        return fallback
+
+    base = fallback
+    if best is not None:
+        try:
+            base = float(best.get("price") or fallback)
+        except (TypeError, ValueError):
+            base = fallback
+    if best_discount > 0:
+        base = base * (1 - min(best_discount, 100) / 100.0)
+    return round(base, 2)
 
 
 def _esc(s) -> str:
@@ -189,9 +223,14 @@ def page_html(msg: str = "", ok: bool = True) -> str:
         promo = ""
         if r.get("date_start") or r.get("date_end"):
             promo = ' <span class="promo">promo</span>'
+        pct = r.get("pct_off")
+        if pct not in (None, ""):
+            val = f'<span class="bprice disc">-{float(pct):.0f}%</span>'
+        else:
+            val = f'<span class="bprice">${float(r.get("price") or 0):.0f}</span>'
         return (f'<div class="band"><div class="band-i">'
                 f'<span class="hrs">{_esc(r["time_start"])}–{_esc(r["time_end"])}</span>'
-                f'<span class="bprice">${float(r["price"]):.0f}</span>{promo}</div>'
+                f'{val}{promo}</div>'
                 f'<div class="band-d">{_esc(r["name"])} · 🎾 {_esc(canchas)}</div>'
                 f'<form method="post" action="/api/panel/precio/borrar" style="display:inline" '
                 f'onsubmit="return confirm(\'¿Quitar esta franja?\')">'
@@ -231,7 +270,14 @@ header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.92;font-size:
 .band-i{{display:flex;align-items:center;gap:10px}}
 .hrs{{font-weight:800;font-size:15px}}
 .bprice{{background:#e7f5ec;color:#1f7a37;font-weight:800;padding:2px 10px;border-radius:8px;font-size:14px}}
+.bprice.disc{{background:#fdeaea;color:#c0392b}}
 .promo{{background:#fff4e0;color:#b8860b;font-weight:800;padding:2px 8px;border-radius:7px;font-size:11px;text-transform:uppercase}}
+.seg{{display:flex;gap:8px;margin-top:6px}}
+.seg label{{flex:1;text-align:center;background:#f3f8f6;border:1.5px solid var(--line);border-radius:10px;padding:10px;font-weight:700;font-size:14px;cursor:pointer}}
+.seg input{{display:none}}
+.seg input:checked+span{{color:var(--green-d)}}
+.seg label:has(input:checked){{background:#e7f5ec;border-color:var(--green)}}
+.todaybtn{{background:#fff4e0;color:#b8860b;border:1.5px solid #e9cf8a;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:800;cursor:pointer;margin-top:10px}}
 .band-d{{color:var(--muted);font-size:13px;margin-top:3px}}
 .empty-b{{color:var(--muted);font-size:13px;background:transparent;border-style:dashed}}
 .x{{position:absolute;top:8px;right:8px;background:#fff;border:1.5px solid var(--line);color:var(--danger);
@@ -254,26 +300,54 @@ details{{margin-top:12px}} summary{{cursor:pointer;font-weight:700;color:var(--g
 <div class="card">
   <h2>➕ Agregar franja de precio</h2>
   <p class="sub">Elige el precio para ciertos días y una franja de horas. Puedes crear varias franjas por día.</p>
-  <form method="post" action="/api/panel/precio">
+  <form method="post" action="/api/panel/precio" id="pf">
+    <label class="fld">Tipo</label>
+    <div class="seg">
+      <label><input type="radio" name="modo" value="fijo" checked onchange="onModo()"><span>💲 Precio fijo</span></label>
+      <label><input type="radio" name="modo" value="desc" onchange="onModo()"><span>🏷️ % de descuento</span></label>
+    </div>
+    <div id="box-fijo">
+      <label class="fld">Precio (MXN)</label>
+      <input type="number" name="price" step="10" min="0" placeholder="Ej. 300">
+    </div>
+    <div id="box-desc" style="display:none">
+      <label class="fld">Descuento (%)</label>
+      <input type="number" name="pct_off" step="5" min="0" max="100" placeholder="Ej. 50">
+    </div>
     <div class="two">
       <div><label class="fld">Desde la hora</label><input type="time" name="time_start" value="06:30"></div>
-      <div><label class="fld">Hasta la hora</label><input type="time" name="time_end" value="16:00"></div>
+      <div><label class="fld">Hasta la hora</label><input type="time" name="time_end" value="23:30"></div>
     </div>
-    <label class="fld">Precio (MXN)</label>
-    <input type="number" name="price" step="10" min="0" placeholder="Ej. 300" required>
     <label class="fld">Días (ninguno = todos)</label>
     <div class="checks">{dow_boxes}</div>
-    <details>
-      <summary>Opciones avanzadas (canchas, promo con fechas)</summary>
+    <label class="fld">Vigencia (opcional)</label>
+    <div class="two"><div><input type="date" name="date_start" id="d1" placeholder="Desde"></div><div><input type="date" name="date_end" id="d2"></div></div>
+    <button type="button" class="todaybtn" onclick="hoy()">⚡ Promo solo de HOY</button>
+    <details style="margin-top:12px">
+      <summary>Más opciones (nombre, canchas)</summary>
       <label class="fld">Nombre (opcional)</label>
-      <input type="text" name="name" placeholder="Ej. Horario pico, Promo">
+      <input type="text" name="name" placeholder="Ej. Horario pico, Promo relámpago">
       <label class="fld">Cancha(s) — ninguna = todas</label>
       <div class="checks">{court_boxes}</div>
-      <label class="fld">Promo: rango de fechas (opcional)</label>
-      <div class="two"><div><input type="date" name="date_start"></div><div><input type="date" name="date_end"></div></div>
     </details>
-    <button class="btn" type="submit">Guardar franja</button>
+    <button class="btn" type="submit">Guardar</button>
   </form>
+  <script>
+  function onModo(){{
+    var desc=document.querySelector('input[name=modo]:checked').value==='desc';
+    document.getElementById('box-fijo').style.display=desc?'none':'block';
+    document.getElementById('box-desc').style.display=desc?'block':'none';
+  }}
+  function hoy(){{
+    var t=new Date();var s=t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2);
+    document.getElementById('d1').value=s;document.getElementById('d2').value=s;
+    // sugerir modo descuento si está vacío
+    if(!document.querySelector('input[name=pct_off]').value){{
+      document.querySelector('input[name=modo][value=desc]').checked=true;onModo();
+      document.querySelector('input[name=pct_off]').value=50;
+    }}
+  }}
+  </script>
 </div>
 <div class="card">
   <h2>🗓️ Precios por día</h2>

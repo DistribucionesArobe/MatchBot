@@ -2245,11 +2245,13 @@ async def panel_precio_add(request: Request):
     if not user:
         return RedirectResponse("/panel/login", status_code=302)
     form = await request.form()
+    modo = form.get("modo", "fijo")
     res = pricing.add(
         name=form.get("name", ""), courts=form.getlist("courts"),
         weekdays=form.getlist("weekdays"), time_start=form.get("time_start", ""),
         time_end=form.get("time_end", ""), price=form.get("price", ""),
-        date_start=form.get("date_start", ""), date_end=form.get("date_end", ""))
+        date_start=form.get("date_start", ""), date_end=form.get("date_end", ""),
+        pct_off=(form.get("pct_off", "") if modo == "desc" else None))
     if res.get("ok"):
         return RedirectResponse("/panel/precios?ok=1&msg=Precio guardado", status_code=302)
     return RedirectResponse(f"/panel/precios?ok=0&msg={res.get('error','Error')}", status_code=302)
