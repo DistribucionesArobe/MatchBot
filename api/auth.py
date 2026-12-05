@@ -136,6 +136,24 @@ def set_active(username: str, active: bool):
             [active, (username or "").strip().lower()])
 
 
+def user_exists(username: str) -> bool:
+    row = execute("SELECT 1 FROM panel_users WHERE username=%s",
+                  [(username or "").strip().lower()], fetch_one=True)
+    return bool(row)
+
+
+def update_user(username: str, name: str = None, role: str = None, password: str = None):
+    """Actualiza nombre/rol y, si se da, la contraseña (sin tocarla si va vacía)."""
+    u = (username or "").strip().lower()
+    if name is not None:
+        execute("UPDATE panel_users SET name=%s WHERE username=%s", [name, u])
+    if role in ("staff", "superadmin"):
+        execute("UPDATE panel_users SET role=%s WHERE username=%s", [role, u])
+    if password:
+        execute("UPDATE panel_users SET password_hash=%s WHERE username=%s",
+                [_hash(password), u])
+
+
 def list_users() -> list[dict]:
     rows = execute(
         "SELECT username, name, role, active, created_at FROM panel_users ORDER BY created_at",

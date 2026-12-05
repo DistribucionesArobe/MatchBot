@@ -2213,6 +2213,20 @@ async def panel_monederos_page(request: Request):
     return HTMLResponse(wallet.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
 
 
+@app.get("/panel/usuarios", response_class=HTMLResponse)
+async def panel_usuarios_page(request: Request):
+    from api import auth, panel
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    if user.get("role") != "superadmin":
+        return HTMLResponse("<h3>❌ Solo el super admin.</h3><a href='/panel'>← Volver</a>",
+                            status_code=403)
+    qs = request.query_params
+    return HTMLResponse(panel.usuarios_page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
 @app.get("/panel/config", response_class=HTMLResponse)
 async def panel_config_page(request: Request):
     from api import auth, panel
@@ -2539,28 +2553,44 @@ async def panel_playtomic_token(request: Request):
 
 @app.post("/api/panel/users")
 async def panel_create_user(request: Request):
-    """Crear/actualizar usuario del panel (solo superadmin). ?off=usuario desactiva."""
+    """Crear/editar usuario del panel (solo superadmin).
+    ?off=usuario desactiva · ?on=usuario reactiva."""
     from api import auth
+    from fastapi.responses import RedirectResponse
     user = auth.current_user(request)
     if not user or user.get("role") != "superadmin":
         return HTMLResponse("<h3>❌ Solo el super admin puede administrar usuarios.</h3>"
                             "<a href='/panel'>← Volver</a>", status_code=403)
     off = request.query_params.get("off", "")
+    on = request.query_params.get("on", "")
     if off:
         auth.set_active(off, False)
-        return HTMLResponse(f"<h3>✅ Usuario '{off}' desactivado.</h3>"
-                            f"<a href='/panel'>← Volver al panel</a>")
+        return RedirectResponse("/panel/usuarios?ok=1&msg=Usuario desactivado", status_code=302)
+    if on:
+        auth.set_active(on, True)
+        return RedirectResponse("/panel/usuarios?ok=1&msg=Usuario activado", status_code=302)
     form = await request.form()
-    username = (form.get("username") or "").strip()
+    username = (form.get("username") or "").strip().lower()
     password = form.get("password") or ""
     name = (form.get("name") or "").strip()
     role = form.get("role") or "staff"
-    if not username or len(password) < 6:
-        return HTMLResponse("<h3>❌ Usuario requerido y contraseña de mínimo 6 caracteres.</h3>"
-                            "<a href='/panel'>← Volver</a>", status_code=400)
+    if not username or not name:
+        return RedirectResponse("/panel/usuarios?ok=0&msg=Falta usuario o nombre", status_code=302)
+    exists = auth.user_exists(username)
+    if exists:
+        # Editar: la contraseña es opcional (vacía = no cambiar)
+        if password and len(password) < 6:
+            return RedirectResponse("/panel/usuarios?ok=0&msg=La contraseña debe tener 6+ caracteres",
+                                    status_code=302)
+        auth.update_user(username, name=name, role=role, password=(password or None))
+        return RedirectResponse(f"/panel/usuarios?ok=1&msg=Usuario '{username}' actualizado",
+                                status_code=302)
+    # Nuevo: contraseña requerida
+    if len(password) < 6:
+        return RedirectResponse("/panel/usuarios?ok=0&msg=Contraseña de mínimo 6 caracteres",
+                                status_code=302)
     auth.create_user(username, password, name, role)
-    return HTMLResponse(f"<h3>✅ Usuario '{username}' guardado ({role}).</h3>"
-                        f"<a href='/panel'>← Volver al panel</a>")
+    return RedirectResponse(f"/panel/usuarios?ok=1&msg=Usuario '{username}' creado", status_code=302)
 
 
 @app.get("/reservas", response_class=HTMLResponse)

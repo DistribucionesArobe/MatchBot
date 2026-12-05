@@ -1236,6 +1236,112 @@ def usuarios_html() -> str:
     return form + tabla
 
 
+def usuarios_page_html(msg: str = "", ok: bool = True) -> str:
+    """Página de Usuarios (solo superadmin): crear, editar, activar/desactivar."""
+    try:
+        from api import auth
+        users = auth.list_users()
+    except Exception as e:
+        logger.error(f"usuarios page: {e}")
+        users = []
+
+    rows = ""
+    for u in users:
+        un = _esc(u["username"]); nm = _esc(u["name"] or u["username"])
+        rol = u["role"]
+        rol_lbl = "👑 Super admin" if rol == "superadmin" else "👔 Staff"
+        estado = ('<span class="pill ok">✅ Activo</span>' if u["active"]
+                  else '<span class="pill off">⛔ Inactivo</span>')
+        if u["active"]:
+            toggle = (f'<form method="post" action="/api/panel/users?off={un}" style="display:inline">'
+                      f'<button class="b-off">Desactivar</button></form>')
+        else:
+            toggle = (f'<form method="post" action="/api/panel/users?on={un}" style="display:inline">'
+                      f'<button class="b-on">Activar</button></form>')
+        edit = (f'<button class="b-edit" onclick="editar(\'{un}\',\'{_esc(u["name"] or "")}\',\'{rol}\')">✏️ Editar</button>')
+        rows += (f'<div class="urow"><div><b>{nm}</b> <span class="u-tag">{rol_lbl}</span>'
+                 f'<div class="u-d">usuario: {un} · {estado}</div></div>'
+                 f'<div class="u-actions">{edit}{toggle}</div></div>')
+    lista = rows or '<div class="empty">No hay usuarios.</div>'
+    aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+
+    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Usuarios — MatchBot</title>
+<style>
+:root{{--green:#2fa84a;--green-d:#1f7a37;--ink:#143024;--muted:#6a807c;--line:#e8efec;--danger:#c0392b}}
+*{{box-sizing:border-box}}
+body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef4f1;color:var(--ink);margin:0;padding:0 0 40px;line-height:1.45}}
+header{{background:linear-gradient(130deg,#2fa84a,#2a86aa);color:#fff;padding:18px 20px;border-bottom:4px solid #c9a23c}}
+header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.92;font-size:14px;text-decoration:none}}
+.wrap{{max-width:640px;margin:0 auto;padding:0 16px}}
+.card{{background:#fff;border-radius:18px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:20px;margin:16px 0}}
+.card h2{{font-size:17px;margin:0 0 4px;color:var(--green-d)}}
+.sub{{font-size:13px;color:var(--muted);margin:0 0 12px}}
+label.fld{{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 5px;text-transform:uppercase;letter-spacing:.3px}}
+input,select{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff}}
+.btn{{display:block;width:100%;background:var(--green);color:#fff;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;margin-top:16px}}
+.urow{{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--line);flex-wrap:wrap}}
+.urow:first-of-type{{border-top:0}}
+.u-tag{{font-size:11px;font-weight:800;color:var(--green-d);background:#e7f5ec;padding:2px 8px;border-radius:6px}}
+.u-d{{color:var(--muted);font-size:13px;margin-top:3px}}
+.pill{{font-size:11px;font-weight:800;padding:1px 7px;border-radius:6px}}
+.pill.ok{{background:#e7f5ec;color:#1f7a37}}.pill.off{{background:#fdecea;color:#c0392b}}
+.u-actions{{display:flex;gap:6px}}
+.b-edit,.b-off,.b-on{{border:1.5px solid var(--line);background:#fff;border-radius:9px;padding:8px 10px;font-size:13px;font-weight:700;cursor:pointer}}
+.b-off{{color:var(--danger);border-color:#ecc6c2}} .b-on{{color:var(--green-d);border-color:#bfe4cb}}
+.empty{{text-align:center;color:var(--muted);padding:24px}}
+.aviso{{padding:12px 14px;border-radius:10px;margin:14px 0;font-weight:600}}
+.aviso.ok{{background:#e7f5ec;color:#1f7a37}}.aviso.err{{background:#fdecea;color:#c0392b}}
+</style></head><body>
+<header><div class="wrap"><a href="/panel">← Panel</a><h1>👤 Usuarios</h1></div></header>
+<div class="wrap">
+{aviso}
+<div class="card">
+  <h2 id="formtitle">➕ Nuevo usuario</h2>
+  <p class="sub">El usuario entra con su <b>usuario</b> y <b>contraseña</b>. Staff ve todo y hace recargas; Super admin además configura y administra usuarios.</p>
+  <form method="post" action="/api/panel/users">
+    <label class="fld">Usuario (para iniciar sesión)</label>
+    <input id="f_user" name="username" required placeholder="caro" autocapitalize="off">
+    <label class="fld">Nombre</label>
+    <input id="f_name" name="name" required placeholder="Caro García">
+    <label class="fld" id="f_passlbl">Contraseña</label>
+    <input id="f_pass" name="password" type="password" placeholder="mínimo 6 caracteres">
+    <label class="fld">Rol</label>
+    <select id="f_role" name="role">
+      <option value="staff">👔 Staff (ver + recargas)</option>
+      <option value="superadmin">👑 Super admin</option>
+    </select>
+    <button class="btn" type="submit">Guardar usuario</button>
+    <button type="button" class="b-edit" style="width:100%;margin-top:8px;display:none" id="f_cancel" onclick="nuevo()">Cancelar edición</button>
+  </form>
+</div>
+<div class="card"><h2>Usuarios</h2>{lista}</div>
+</div>
+<script>
+function editar(user,name,role){{
+  document.getElementById('f_user').value=user;
+  document.getElementById('f_user').readOnly=true;
+  document.getElementById('f_name').value=name;
+  document.getElementById('f_role').value=role;
+  document.getElementById('f_pass').value='';
+  document.getElementById('f_passlbl').innerHTML='Contraseña <span style="text-transform:none;font-weight:500">(déjala vacía para no cambiarla)</span>';
+  document.getElementById('formtitle').textContent='✏️ Editar: '+user;
+  document.getElementById('f_cancel').style.display='block';
+  window.scrollTo(0,0);
+}}
+function nuevo(){{
+  document.getElementById('f_user').value='';document.getElementById('f_user').readOnly=false;
+  document.getElementById('f_name').value='';document.getElementById('f_pass').value='';
+  document.getElementById('f_role').value='staff';
+  document.getElementById('f_passlbl').textContent='Contraseña';
+  document.getElementById('formtitle').textContent='➕ Nuevo usuario';
+  document.getElementById('f_cancel').style.display='none';
+}}
+</script>
+</body></html>"""
+
+
 async def render_panel(playtomic, date_str: str = None, user: dict = None) -> str:
     now_local = _local(datetime.utcnow())
     try:
@@ -1267,7 +1373,7 @@ async def render_panel(playtomic, date_str: str = None, user: dict = None) -> st
 
     is_super = bool(user and user.get("role") == "superadmin")
     nav_usuarios = ('<a class="nav-item" href="/panel/config">⚙️ Configuración</a>'
-                    '<div class="nav-item" data-s="usuarios">👤 Usuarios</div>'
+                    '<a class="nav-item" href="/panel/usuarios">👤 Usuarios</a>'
                     if is_super else "")
     userchip = ""
     if user:
