@@ -108,6 +108,9 @@ async def startup():
         from api import playtomic_auth_store
         playtomic_auth_store.ensure_table()
         logger.info("🔑 Playtomic token store ready")
+        from api import recurring
+        recurring.ensure_table()
+        logger.info("🔁 Recurring rules table ready")
     except Exception as e:
         logger.warning(f"Loyalty tables init failed: {e}")
     asyncio.create_task(_loyalty_loop())
@@ -2115,6 +2118,60 @@ async def panel_save_settings(request: Request):
     return HTMLResponse(f"<h3>✅ Configuración guardada ({len(saved)} valores).</h3>"
                         f"<p>Los cambios aplican en ~1 minuto.</p>"
                         f"<a href='/panel'>← Volver al panel</a>")
+
+
+@app.get("/panel/recurrentes", response_class=HTMLResponse)
+async def panel_recurrentes_page(request: Request):
+    from api import auth, recurring
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    msg = qs.get("msg", "")
+    ok = qs.get("ok", "1") == "1"
+    return HTMLResponse(recurring.page_html(msg, ok))
+
+
+@app.post("/api/panel/recurrente")
+async def panel_recurrente_create(request: Request):
+    from api import auth, recurring
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    form = await request.form()
+    courts = form.getlist("courts")
+    weekdays = form.getlist("weekdays")
+    res = recurring.create_rule(
+        name=form.get("name", ""), phone=form.get("phone", ""),
+        courts=courts, weekdays=weekdays, time_str=(form.get("time") or "")[:5],
+        duration=int(form.get("duration") or 90),
+        start_date=form.get("start_date", ""), end_date=form.get("end_date", ""),
+        created_by=user.get("name") or user.get("sub") or "",
+    )
+    if res.get("ok"):
+        m = f"✅ Reserva fija creada: {res['created']} reservas generadas"
+        if res.get("skipped"):
+            m += f" ({res['skipped']} saltadas por horario ocupado)"
+        return RedirectResponse(f"/panel/recurrentes?ok=1&msg={m}", status_code=302)
+    return RedirectResponse(f"/panel/recurrentes?ok=0&msg={res.get('error','Error')}", status_code=302)
+
+
+@app.post("/api/panel/recurrente/cancel")
+async def panel_recurrente_cancel(request: Request):
+    from api import auth, recurring
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    form = await request.form()
+    try:
+        rid = int(form.get("rule_id") or 0)
+    except ValueError:
+        rid = 0
+    recurring.cancel_rule(rid)
+    return RedirectResponse("/panel/recurrentes?ok=1&msg=Serie cancelada", status_code=302)
 
 
 @app.get("/api/debug/apunto")

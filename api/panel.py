@@ -701,6 +701,7 @@ section.visible { display:block; }
   <div class="nav-item" data-s="pagos">💵 Pagos</div>
   <div class="nav-item" data-s="reportes">📊 Reportes</div>
   <div class="nav-item" data-s="torneos">🏆 Torneos</div>
+  <a class="nav-item" href="/panel/recurrentes">🔁 Fijas</a>
   %NAV_USUARIOS%
   <div class="userchip">%USERCHIP%</div>
 </div>
