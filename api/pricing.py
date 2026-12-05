@@ -50,7 +50,7 @@ def _min(hhmm: str, default: int) -> int:
 def add(name, courts, weekdays, time_start, time_end, price,
         date_start="", date_end="") -> dict:
     ensure_table()
-    name = (name or "").strip()[:80] or "Precio"
+    name = (name or "").strip()[:80] or "Franja"
     courts = ",".join([c for c in (courts or []) if c])
     weekdays = ",".join(str(int(w)) for w in (weekdays or []))
     try:
@@ -159,6 +159,7 @@ def _esc(s) -> str:
 
 def page_html(msg: str = "", ok: bool = True) -> str:
     from api import local_availability as la
+    from api import settings as st
     courts = la.courts()
     court_boxes = "".join(
         f'<label class="ck"><input type="checkbox" name="courts" value="{_esc(c["name"])}">'
@@ -168,25 +169,44 @@ def page_html(msg: str = "", ok: bool = True) -> str:
         f'<label class="ck"><input type="checkbox" name="weekdays" value="{i}"><span>{d}</span></label>'
         for i, d in enumerate(dow_full))
 
+    try:
+        base = st.get_float("precio_respaldo", 0)
+    except Exception:
+        base = 0
+
     rules = list_all()
-    if rules:
-        items = ""
-        for r in rules:
-            canchas = ", ".join(r["court_list"]) or "Todas las canchas"
-            fechas = ""
-            if r.get("date_start") or r.get("date_end"):
-                fechas = f'<div class="rule-d">📆 {r.get("date_start") or "…"} → {r.get("date_end") or "…"}</div>'
-            items += (f'<div class="rule"><div class="rule-h"><b>{_esc(r["name"])}</b> '
-                      f'<span class="price">${float(r["price"]):.0f}</span></div>'
-                      f'<div class="rule-d">🗓️ {_esc(r["weekday_labels"])} · ⏰ {_esc(r["time_start"])}–{_esc(r["time_end"])}</div>'
-                      f'<div class="rule-d">🎾 {_esc(canchas)}</div>{fechas}'
-                      f'<form method="post" action="/api/panel/precio/borrar" '
-                      f'onsubmit="return confirm(\'¿Quitar esta regla de precio?\')">'
-                      f'<input type="hidden" name="id" value="{r["id"]}">'
-                      f'<button class="btn-del">🗑️ Quitar</button></form></div>')
-        lista = f'<div class="rules">{items}</div>'
-    else:
-        lista = '<div class="empty">Aún no hay reglas de precio. Se usa el precio de respaldo.</div>'
+    # Agrupar franjas por día de la semana
+    by_day = {i: [] for i in range(7)}
+    for r in rules:
+        wds = [int(w) for w in str(r.get("weekdays") or "").split(",") if w != ""]
+        if not wds:
+            wds = list(range(7))
+        for wd in wds:
+            by_day[wd].append(r)
+
+    def band_line(r):
+        canchas = ", ".join(r["court_list"]) if r["court_list"] else "todas"
+        promo = ""
+        if r.get("date_start") or r.get("date_end"):
+            promo = ' <span class="promo">promo</span>'
+        return (f'<div class="band"><div class="band-i">'
+                f'<span class="hrs">{_esc(r["time_start"])}–{_esc(r["time_end"])}</span>'
+                f'<span class="bprice">${float(r["price"]):.0f}</span>{promo}</div>'
+                f'<div class="band-d">{_esc(r["name"])} · 🎾 {_esc(canchas)}</div>'
+                f'<form method="post" action="/api/panel/precio/borrar" style="display:inline" '
+                f'onsubmit="return confirm(\'¿Quitar esta franja?\')">'
+                f'<input type="hidden" name="id" value="{r["id"]}">'
+                f'<button class="x">✕</button></form></div>')
+
+    day_rows = ""
+    for i, d in enumerate(dow_full):
+        bands = sorted(by_day[i], key=lambda r: _min(r.get("time_start"), 0))
+        if bands:
+            inner = "".join(band_line(b) for b in bands)
+        else:
+            inner = f'<div class="band empty-b">Sin franjas · se cobra el precio base (${base:.0f})</div>'
+        day_rows += (f'<div class="dayrow"><div class="dayname">{d}</div>'
+                     f'<div class="bands">{inner}</div></div>')
 
     aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
 
@@ -194,28 +214,37 @@ def page_html(msg: str = "", ok: bool = True) -> str:
 <meta name=viewport content="width=device-width, initial-scale=1">
 <title>Precios — MatchBot</title>
 <style>
-:root{{--green:#2fa84a;--green-d:#1f7a37;--ink:#143024;--muted:#6a807c;--line:#e3ece8;--danger:#c0392b}}
+:root{{--green:#2fa84a;--green-d:#1f7a37;--blue:#2a86aa;--ink:#143024;--muted:#6a807c;--line:#e8efec;--danger:#c0392b}}
 *{{box-sizing:border-box}}
-body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f1f6f3;color:var(--ink);margin:0;padding:0 0 40px;line-height:1.45}}
+body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef4f1;color:var(--ink);margin:0;padding:0 0 40px;line-height:1.45}}
 header{{background:linear-gradient(130deg,#2fa84a,#2a86aa);color:#fff;padding:18px 20px;border-bottom:4px solid #c9a23c}}
-header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.9;font-size:14px;text-decoration:none}}
-.wrap{{max-width:720px;margin:0 auto;padding:0 16px}}
-.card{{background:#fff;border-radius:16px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:18px;margin:16px 0}}
-h2{{font-size:17px;margin:0 0 6px;color:var(--green-d)}}
-.hint{{font-size:13px;color:var(--muted);margin:0 0 10px}}
-label.fld{{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 4px;text-transform:uppercase;letter-spacing:.3px}}
+header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.92;font-size:14px;text-decoration:none}}
+.wrap{{max-width:680px;margin:0 auto;padding:0 16px}}
+.card{{background:#fff;border-radius:18px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:20px;margin:16px 0}}
+.card h2{{font-size:17px;margin:0 0 4px;color:var(--green-d)}}
+.card .sub{{font-size:13px;color:var(--muted);margin:0 0 12px}}
+.dayrow{{padding:12px 0;border-top:1px solid var(--line)}}
+.dayrow:first-of-type{{border-top:0}}
+.dayname{{font-weight:800;font-size:15px;margin-bottom:8px}}
+.bands{{display:flex;flex-direction:column;gap:8px}}
+.band{{background:#f3f8f6;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;position:relative}}
+.band-i{{display:flex;align-items:center;gap:10px}}
+.hrs{{font-weight:800;font-size:15px}}
+.bprice{{background:#e7f5ec;color:#1f7a37;font-weight:800;padding:2px 10px;border-radius:8px;font-size:14px}}
+.promo{{background:#fff4e0;color:#b8860b;font-weight:800;padding:2px 8px;border-radius:7px;font-size:11px;text-transform:uppercase}}
+.band-d{{color:var(--muted);font-size:13px;margin-top:3px}}
+.empty-b{{color:var(--muted);font-size:13px;background:transparent;border-style:dashed}}
+.x{{position:absolute;top:8px;right:8px;background:#fff;border:1.5px solid var(--line);color:var(--danger);
+border-radius:8px;width:28px;height:28px;font-size:14px;font-weight:800;cursor:pointer;line-height:1}}
+label.fld{{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 5px;text-transform:uppercase;letter-spacing:.3px}}
 input[type=text],input[type=time],input[type=date],input[type=number]{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff}}
-.row{{display:flex;gap:10px}}.row>div{{flex:1}}
+.two{{display:flex;gap:12px}}.two>div{{flex:1}}
 .checks{{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}}
 .ck{{display:inline-flex;align-items:center;gap:6px;background:#f3f8f6;border:1.5px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600;cursor:pointer}}
 .ck input{{accent-color:var(--green);width:18px;height:18px}}
+details{{margin-top:12px}} summary{{cursor:pointer;font-weight:700;color:var(--green-d);font-size:14px}}
+.hint{{font-size:13px;color:var(--muted);margin-top:8px}}
 .btn{{display:block;width:100%;background:var(--green);color:#fff;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;margin-top:16px}}
-.rule{{border:1px solid var(--line);border-left:5px solid var(--green);border-radius:12px;padding:14px;margin:10px 0}}
-.rule-h{{font-size:16px;display:flex;justify-content:space-between;align-items:center}}
-.price{{background:#e7f5ec;color:#1f7a37;font-weight:800;padding:3px 10px;border-radius:8px}}
-.rule-d{{color:var(--muted);font-size:14px;margin-top:3px}}
-.btn-del{{background:#fff;color:var(--danger);border:1.5px solid var(--danger);border-radius:10px;padding:8px 12px;font-size:13px;font-weight:700;cursor:pointer;margin-top:10px}}
-.empty{{text-align:center;color:var(--muted);padding:30px}}
 .aviso{{padding:12px 14px;border-radius:10px;margin:14px 0;font-weight:600}}
 .aviso.ok{{background:#e7f5ec;color:#1f7a37}}.aviso.err{{background:#fdecea;color:#c0392b}}
 </style></head><body>
@@ -223,30 +252,32 @@ input[type=text],input[type=time],input[type=date],input[type=number]{{width:100
 <div class="wrap">
 {aviso}
 <div class="card">
-<h2>Nueva regla de precio</h2>
-<p class="hint">Define un precio para ciertos días, horas y canchas. Para una
-promo temporal, agrega un rango de fechas. Si nada aplica, se usa el precio de respaldo de Configuración.</p>
-<form method="post" action="/api/panel/precio">
-  <label class="fld">Nombre</label>
-  <input type="text" name="name" placeholder="Ej. Horario pico, Promo fin de semana" required>
-  <div class="row">
-    <div><label class="fld">Precio (MXN)</label><input type="number" name="price" step="10" min="0" required></div>
-  </div>
-  <label class="fld">Día(s) — vacío = todos</label>
-  <div class="checks">{dow_boxes}</div>
-  <div class="row">
-    <div><label class="fld">Desde la hora</label><input type="time" name="time_start" value="06:30"></div>
-    <div><label class="fld">Hasta la hora</label><input type="time" name="time_end" value="23:30"></div>
-  </div>
-  <label class="fld">Cancha(s) — vacío = todas</label>
-  <div class="checks">{court_boxes}</div>
-  <label class="fld">Promo: rango de fechas (opcional)</label>
-  <div class="row">
-    <div><input type="date" name="date_start"></div>
-    <div><input type="date" name="date_end"></div>
-  </div>
-  <button class="btn" type="submit">Guardar precio</button>
-</form>
+  <h2>➕ Agregar franja de precio</h2>
+  <p class="sub">Elige el precio para ciertos días y una franja de horas. Puedes crear varias franjas por día.</p>
+  <form method="post" action="/api/panel/precio">
+    <div class="two">
+      <div><label class="fld">Desde la hora</label><input type="time" name="time_start" value="06:30"></div>
+      <div><label class="fld">Hasta la hora</label><input type="time" name="time_end" value="16:00"></div>
+    </div>
+    <label class="fld">Precio (MXN)</label>
+    <input type="number" name="price" step="10" min="0" placeholder="Ej. 300" required>
+    <label class="fld">Días (ninguno = todos)</label>
+    <div class="checks">{dow_boxes}</div>
+    <details>
+      <summary>Opciones avanzadas (canchas, promo con fechas)</summary>
+      <label class="fld">Nombre (opcional)</label>
+      <input type="text" name="name" placeholder="Ej. Horario pico, Promo">
+      <label class="fld">Cancha(s) — ninguna = todas</label>
+      <div class="checks">{court_boxes}</div>
+      <label class="fld">Promo: rango de fechas (opcional)</label>
+      <div class="two"><div><input type="date" name="date_start"></div><div><input type="date" name="date_end"></div></div>
+    </details>
+    <button class="btn" type="submit">Guardar franja</button>
+  </form>
 </div>
-<div class="card"><h2>Reglas de precio activas</h2>{lista}</div>
+<div class="card">
+  <h2>🗓️ Precios por día</h2>
+  <p class="sub">Precio base si nada aplica: <b>${base:.0f}</b> (se cambia en Configuración).</p>
+  {day_rows}
+</div>
 </div></body></html>"""
