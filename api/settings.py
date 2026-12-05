@@ -27,6 +27,15 @@ _cache_at: float = 0.0
 CACHE_S = 60
 
 DEFAULTS = {
+    # Horario por día (0=lunes … 6=domingo)
+    "h_d0_abre": "06:30", "h_d0_cierra": "23:30",
+    "h_d1_abre": "06:30", "h_d1_cierra": "23:30",
+    "h_d2_abre": "06:30", "h_d2_cierra": "23:30",
+    "h_d3_abre": "06:30", "h_d3_cierra": "23:30",
+    "h_d4_abre": "06:30", "h_d4_cierra": "23:30",
+    "h_d5_abre": "07:30", "h_d5_cierra": "21:00",
+    "h_d6_abre": "07:30", "h_d6_cierra": "21:30",
+    # Claves viejas (compatibilidad / respaldo)
     "h_lv_abre": "06:30",
     "h_lv_cierra": "23:30",
     "h_sab_abre": "07:30",
@@ -115,7 +124,16 @@ def _hhmm_to_min(hhmm: str, default: int) -> int:
 
 
 def club_hours(weekday: int) -> tuple[int, int]:
-    """(minuto_abre, minuto_cierra) para el día (0=lunes … 6=domingo)."""
+    """(minuto_abre, minuto_cierra) para el día (0=lunes … 6=domingo).
+    Usa el horario por-día si está configurado; si no, cae al esquema viejo
+    (L-V / Sáb / Dom) para no romper configuraciones previas."""
+    raw = _load()
+    ka, kc = f"h_d{weekday}_abre", f"h_d{weekday}_cierra"
+    if raw.get(ka) or raw.get(kc):
+        d = DEFAULTS
+        return (_hhmm_to_min(get(ka), _hhmm_to_min(d[ka], 390)),
+                _hhmm_to_min(get(kc), _hhmm_to_min(d[kc], 1410)))
+    # Respaldo: esquema viejo
     if weekday <= 4:
         return (_hhmm_to_min(get("h_lv_abre"), 390),
                 _hhmm_to_min(get("h_lv_cierra"), 1410))

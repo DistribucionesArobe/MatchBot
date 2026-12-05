@@ -995,30 +995,116 @@ def torneos_html() -> str:
 
 
 def config_page_html() -> str:
-    """Página de Configuración propia (standalone, con su botón en el menú)."""
-    inner = config_html()
+    """Página de Configuración propia, bonita, con horarios POR DÍA."""
+    try:
+        from api import settings as st
+        v = st.all_values()
+    except Exception as e:
+        logger.error(f"config page: {e}")
+        v = {}
+
+    DOW = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+
+    def _v(k, d=""):
+        return _esc(v.get(k, d))
+
+    # Filas de horario por día
+    day_rows = ""
+    for i, d in enumerate(DOW):
+        day_rows += (
+            f'<div class="dayrow"><div class="dayname">{d}</div>'
+            f'<div class="daytimes">'
+            f'<label>Abre<input type="time" name="h_d{i}_abre" value="{_v(f"h_d{i}_abre","06:30")}"></label>'
+            f'<span class="dash">–</span>'
+            f'<label>Cierra<input type="time" name="h_d{i}_cierra" value="{_v(f"h_d{i}_cierra","23:00")}"></label>'
+            f'</div></div>')
+
     return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width, initial-scale=1">
 <title>Configuración — MatchBot</title>
 <style>
-:root{{--green:#2fa84a;--green-d:#1f7a37;--ink:#143024;--muted:#6a807c;--line:#e3ece8}}
+:root{{--green:#2fa84a;--green-d:#1f7a37;--blue:#2a86aa;--ink:#143024;--muted:#6a807c;--line:#e8efec}}
 *{{box-sizing:border-box}}
-body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f1f6f3;color:var(--ink);margin:0;padding:0 0 50px;line-height:1.45}}
+body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef4f1;color:var(--ink);margin:0;padding:0 0 90px;line-height:1.45}}
 header{{background:linear-gradient(130deg,#2fa84a,#2a86aa);color:#fff;padding:18px 20px;border-bottom:4px solid #c9a23c}}
-header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.9;font-size:14px;text-decoration:none}}
-.wrap{{max-width:720px;margin:0 auto;padding:0 16px}}
-.configform{{background:#fff;border-radius:16px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:20px;margin:16px 0}}
-.configform h3{{font-size:18px;margin:0 0 4px;color:var(--green-d)}}
-.configform h4{{font-size:15px;margin:20px 0 8px;color:var(--ink);border-top:1px solid var(--line);padding-top:16px}}
-.configform label{{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:10px 0 4px}}
-.configform input,.configform textarea{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;font-family:inherit}}
-.configform input[type=time],.configform input[type=number]{{width:auto;min-width:140px}}
-.hint{{font-size:13px;color:var(--muted)}} .hint a{{color:var(--green-d);font-weight:700}}
-code{{background:#eef7f3;padding:1px 5px;border-radius:5px;font-size:13px}}
-.savebtn{{background:var(--green);color:#fff;border:0;border-radius:12px;padding:14px 22px;font-size:16px;font-weight:800;cursor:pointer}}
+header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.92;font-size:14px;text-decoration:none}}
+.wrap{{max-width:680px;margin:0 auto;padding:0 16px}}
+.card{{background:#fff;border-radius:18px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:20px;margin:16px 0}}
+.card h2{{font-size:17px;margin:0 0 4px;color:var(--green-d);display:flex;align-items:center;gap:8px}}
+.card .sub{{font-size:13px;color:var(--muted);margin:0 0 14px}}
+.dayrow{{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}}
+.dayrow:first-of-type{{border-top:0}}
+.dayname{{font-weight:800;font-size:15px;min-width:92px}}
+.daytimes{{display:flex;align-items:flex-end;gap:8px}}
+.daytimes label{{display:flex;flex-direction:column;font-size:11px;font-weight:700;color:var(--muted);gap:3px}}
+.daytimes input{{font-size:16px;padding:9px 10px;border:1.5px solid var(--line);border-radius:10px;background:#fff}}
+.dash{{padding-bottom:9px;color:var(--muted);font-weight:700}}
+.fld{{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 5px;text-transform:uppercase;letter-spacing:.3px}}
+input.t,textarea.t{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;font-family:inherit}}
+textarea.t{{font-family:ui-monospace,Menlo,monospace;font-size:14px}}
+.two{{display:flex;gap:12px}} .two>div{{flex:1}}
+.hint{{font-size:13px;color:var(--muted);margin-top:8px}} .hint a{{color:var(--green-d);font-weight:700;text-decoration:none}}
+.links{{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}}
+.links a{{background:#eef7f3;color:var(--green-d);font-weight:700;text-decoration:none;padding:10px 14px;border-radius:10px;font-size:14px}}
+.savebar{{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);
+padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 18px rgba(20,48,36,.08)}}
+.savebar .wrap{{padding:0 16px}}
+.savebtn{{display:block;width:100%;background:var(--green);color:#fff;border:0;border-radius:14px;padding:15px;font-size:16px;font-weight:800;cursor:pointer}}
 </style></head><body>
 <header><div class="wrap"><a href="/panel">← Panel</a><h1>⚙️ Configuración del club</h1></div></header>
-<div class="wrap">{inner}</div>
+<form method="post" action="/api/panel/settings">
+<div class="wrap">
+  <div class="card">
+    <h2>🕐 Horarios por día</h2>
+    <p class="sub">A qué hora abre y cierra el club cada día. El bot y la página del cliente ofrecen canchas solo en este rango.</p>
+    {day_rows}
+  </div>
+
+  <div class="card">
+    <h2>💲 Precios</h2>
+    <p class="sub">Precio base por reserva. Para precios por hora o promos, usa el módulo de Precios.</p>
+    <div class="two">
+      <div><label class="fld">Precio de respaldo (MXN)</label>
+        <input class="t" type="number" name="precio_respaldo" value="{_v('precio_respaldo')}"></div>
+      <div><label class="fld">Precio de clase (MXN)</label>
+        <input class="t" type="number" name="precio_clase" value="{_v('precio_clase')}"></div>
+    </div>
+    <div class="links" style="margin-top:12px"><a href="/panel/precios">💲 Precios por día y hora →</a></div>
+  </div>
+
+  <div class="card">
+    <h2>💰 Monedero</h2>
+    <p class="sub">Paquetes de recarga, formato <code>paga:recibe</code> separados por coma.</p>
+    <input class="t" type="text" name="paquetes_monedero" value="{_v('paquetes_monedero')}">
+  </div>
+
+  <div class="card">
+    <h2>🎾 Canchas</h2>
+    <p class="sub">Una cancha por línea, formato <code>Nombre|DEPORTE</code> (PADEL o FOOTBALL7).</p>
+    <textarea class="t" name="canchas" rows="8">{_v('canchas')}</textarea>
+  </div>
+
+  <div class="card">
+    <h2>📱 Teléfonos de aviso</h2>
+    <div class="two">
+      <div><label class="fld">WhatsApp de avisos</label>
+        <input class="t" type="text" name="tel_avisos" value="{_v('tel_avisos')}"></div>
+      <div><label class="fld">WhatsApp para clases</label>
+        <input class="t" type="text" name="tel_clases" value="{_v('tel_clases')}"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📂 Otros módulos</h2>
+    <div class="links">
+      <a href="/panel/precios">💲 Precios</a>
+      <a href="/panel/festivos">📅 Días festivos</a>
+      <a href="/panel/recurrentes">🔁 Reservas fijas</a>
+    </div>
+  </div>
+</div>
+<div class="savebar"><div class="wrap"><button class="savebtn" type="submit">Guardar configuración</button></div></div>
+</form>
 </body></html>"""
 
 
