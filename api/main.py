@@ -1557,15 +1557,16 @@ async def panel_create_booking(request: Request, ajax: int = Query(0)):
         return HTMLResponse(f"<h3>❌ Faltan datos (cancha, fecha, hora o nombre).</h3>{back}",
                             status_code=400)
 
-    # Nombre de cancha → resource_id
-    try:
-        await playtomic._ensure_resource_names()
-        resource_id = next((rid for rid, nm in playtomic._resource_names.items()
-                            if nm == court), None)
-    except Exception as e:
-        logger.error(f"panel book resource lookup: {e}")
-        resource_id = None
-    if not resource_id:
+    # Reserva LOCAL (sin Playtomic). Validamos la cancha contra la config local.
+    from api import local_availability as la, mirror, settings as st
+    import uuid as _uuid
+    from datetime import datetime as _dt, timedelta as _td
+    sport = None
+    for c in la.courts():
+        if c["name"] == court:
+            sport = c["sport"]
+            break
+    if sport is None:
         if ajax:
             return {"ok": False, "error": f"No encontré la cancha '{court}'"}
         return HTMLResponse(f"<h3>❌ No encontré la cancha '{court}'.</h3>{back}",
@@ -1574,7 +1575,6 @@ async def panel_create_booking(request: Request, ajax: int = Query(0)):
     # Hora local → UTC
     offset = int(os.getenv("CLUB_UTC_OFFSET", "-6"))
     try:
-        from datetime import datetime as _dt, timedelta as _td
         local_dt = _dt.fromisoformat(f"{date_str}T{time_str}:00")
         utc_dt = local_dt - _td(hours=offset)
         start_iso = utc_dt.strftime("%Y-%m-%dT%H:%M:%S")
@@ -1583,30 +1583,34 @@ async def panel_create_booking(request: Request, ajax: int = Query(0)):
             return {"ok": False, "error": "Fecha u hora inválida"}
         return HTMLResponse(f"<h3>❌ Fecha u hora inválida.</h3>{back}", status_code=400)
 
-    price = 0.0
+    # ¿Sigue libre?
+    if not la.is_slot_free(court, start_iso, duration):
+        if ajax:
+            return {"ok": False, "error": "Ese horario se acaba de ocupar"}
+        return HTMLResponse(f"<h3>😕 Ese horario se acaba de ocupar.</h3>{back}", status_code=502)
+
     try:
-        price = await playtomic.calculate_price(resource_id, start_iso, duration) or 0.0
-    except Exception as e:
-        logger.error(f"panel book pricing: {e}")
-    if price <= 0:
+        price = st.get_float("precio_respaldo", 0) or float(os.getenv("FALLBACK_PRICE", "300"))
+    except Exception:
         price = float(os.getenv("FALLBACK_PRICE", "300"))
 
     cobro_txt = ("PAGO ÚNICO" if cobro == "single"
                  else f"DIVIDIDO entre {players} (${price/max(players,1):.0f} c/u)")
     notes = f"🖥️ Creada desde el panel por {user.get('name') or user.get('sub')} — {cobro_txt}"
 
-    result = await playtomic.create_booking(
-        resource_id=resource_id, start_time=start_iso, duration=duration,
-        customer_name=name, customer_phone=phone, slot_price=price,
-        private_notes=notes, players=players, payment_mode=cobro)
-
-    if not result.get("success"):
-        err = "ese horario se acaba de ocupar" if result.get("error") == "slot_locked" \
-              else f"error técnico ({str(result.get('error'))[:120]})"
+    match_id = "panel-" + _uuid.uuid4().hex[:16]
+    try:
+        mirror.record(match_id=match_id, court=court, sport=sport, start_utc=start_iso,
+                      duration=duration, name=name, phone=phone, price=price,
+                      payment_type=("SINGLE" if cobro == "single" else "SPLIT"),
+                      source="panel", notes=notes)
+        execute("UPDATE bookings_mirror SET end_utc=%s WHERE match_id=%s",
+                [utc_dt + _td(minutes=duration), match_id])
+    except Exception as e:
+        logger.error(f"panel book mirror: {e}")
         if ajax:
-            return {"ok": False, "error": f"No se pudo crear: {err}"}
-        return HTMLResponse(f"<h3>😕 No se pudo crear la reserva: {err}.</h3>{back}",
-                            status_code=502)
+            return {"ok": False, "error": "No se pudo guardar"}
+        return HTMLResponse(f"<h3>😕 No se pudo guardar la reserva.</h3>{back}", status_code=502)
 
     # Cliente + sello si dio teléfono
     if phone and len(phone) >= 10:
@@ -1615,7 +1619,7 @@ async def panel_create_booking(request: Request, ajax: int = Query(0)):
             customers.touch_booking(full, source="panel")
             if not customers.registered_name(full):
                 customers.save_name(full, name.title(), source="panel")
-            loyalty.record_booking(full, result.get("match_id", ""), start_iso)
+            loyalty.record_booking(full, match_id, start_iso)
         except Exception as e:
             logger.error(f"panel book customer/loyalty: {e}")
 
@@ -2012,10 +2016,12 @@ async def panel_cancel_booking(request: Request):
     match_id = (form.get("match_id") or "").strip()
     if not match_id:
         return {"ok": False, "error": "Falta la reserva"}
-    result = await playtomic.cancel_match(match_id)
-    if result.get("error") or not result.get("success"):
-        return {"ok": False,
-                "error": f"No se pudo cancelar ({str(result.get('error') or result)[:120]})"}
+    from api import mirror
+    try:
+        mirror.mark_cancelled(match_id)
+    except Exception as e:
+        logger.error(f"panel cancel mirror: {e}")
+        return {"ok": False, "error": "No se pudo cancelar"}
     try:
         loyalty.mark_cancelled(match_id)
     except Exception as e:
@@ -2043,80 +2049,52 @@ async def panel_move_booking(request: Request):
     if not (match_id and court and date_str and time_str):
         return {"ok": False, "error": "Faltan datos del movimiento"}
 
-    # Datos de la reserva original
-    old = await playtomic.get_match(match_id)
-    if not old:
+    # Mover = actualizar cancha/hora en el espejo local (sin Playtomic).
+    from api import local_availability as la
+    from datetime import datetime as _dt, timedelta as _td
+    row = execute("SELECT * FROM bookings_mirror WHERE match_id=%s", [match_id], fetch_one=True)
+    if not row:
         return {"ok": False, "error": "No encontré la reserva original"}
-    if "CANCEL" in str(old.get("status", "")).upper():
+    if "CANCEL" in str(row["status"] or "").upper():
         return {"ok": False, "error": "Esa reserva ya está cancelada"}
-    name, phone = "", ""
-    for t in old.get("teams", []):
-        for p in t.get("players", []):
-            if p.get("name"):
-                name = p["name"]
-                break
-        if name:
-            break
-    # El bot guarda "Nombre (teléfono)" — separar
-    if "(" in name and name.rstrip().endswith(")"):
-        base, tel = name.rsplit("(", 1)
-        name, phone = base.strip(), "".join(c for c in tel if c.isdigit())
-    old_pay = str((old.get("registration_info") or {}).get("payment_type", "")).upper()
-    payment_mode = "single" if old_pay == "SINGLE_PAYER" else "split"
-    notes = old.get("private_notes") or ""
-    move_tag = f"↪️ Movida desde el panel por {user.get('name') or user.get('sub')}"
-    notes = f"{notes} | {move_tag}" if notes else move_tag
 
-    try:
-        await playtomic._ensure_resource_names()
-        resource_id = next((rid for rid, nm in playtomic._resource_names.items()
-                            if nm == court), None)
-    except Exception:
-        resource_id = None
-    if not resource_id:
+    # Validar cancha contra la config local
+    if court not in [c["name"] for c in la.courts()]:
         return {"ok": False, "error": f"No encontré la cancha '{court}'"}
 
     offset = int(os.getenv("CLUB_UTC_OFFSET", "-6"))
     try:
-        from datetime import datetime as _dt, timedelta as _td
         local_dt = _dt.fromisoformat(f"{date_str}T{time_str}:00")
-        start_iso = (local_dt - _td(hours=offset)).strftime("%Y-%m-%dT%H:%M:%S")
+        utc_dt = local_dt - _td(hours=offset)
+        start_iso = utc_dt.strftime("%Y-%m-%dT%H:%M:%S")
     except ValueError:
         return {"ok": False, "error": "Fecha u hora inválida"}
 
-    price = 0.0
+    # ¿Nuevo lugar libre? (ignorando la propia reserva)
+    free = True
+    end_new = utc_dt + _td(minutes=duration)
     try:
-        price = await playtomic.calculate_price(resource_id, start_iso, duration) or 0.0
-    except Exception:
-        pass
-    if price <= 0:
-        price = float(os.getenv("FALLBACK_PRICE", "300"))
-
-    # 1) Crear primero en el nuevo lugar (si falla, la original queda intacta)
-    result = await playtomic.create_booking(
-        resource_id=resource_id, start_time=start_iso, duration=duration,
-        customer_name=name or "Reserva", customer_phone=phone,
-        slot_price=price, private_notes=notes, payment_mode=payment_mode,
-        source="panel")
-    if not result.get("success"):
-        err = "ese horario ya está ocupado" if result.get("error") == "slot_locked" \
-              else f"error al crear ({str(result.get('error'))[:100]})"
-        return {"ok": False, "error": f"No se movió: {err}. La reserva original sigue igual"}
-
-    # 2) Cancelar la original
-    try:
-        cancel = await playtomic.cancel_match(match_id)
-        if cancel.get("error"):
-            logger.error(f"move: cancel original failed: {cancel}")
-            return {"ok": True,
-                    "warning": "Se creó la nueva pero NO pude cancelar la original — cancélala a mano"}
-        from api import loyalty as _loy
-        _loy.mark_cancelled(match_id)
-        if phone:
-            full = phone if len(phone) > 10 else "52" + phone
-            _loy.record_booking(full, result.get("match_id", ""), start_iso)
+        clash = execute("""
+            SELECT 1 FROM bookings_mirror
+            WHERE court=%s AND match_id<>%s AND COALESCE(status,'') NOT ILIKE '%%CANCEL%%'
+              AND start_utc < %s AND COALESCE(end_utc, start_utc + (duration||' minutes')::interval) > %s
+            LIMIT 1
+        """, [court, match_id, end_new, utc_dt], fetch_one=True)
+        free = clash is None
     except Exception as e:
-        logger.error(f"move: cancel step failed: {e}")
+        logger.error(f"move clash check: {e}")
+    if not free:
+        return {"ok": False, "error": "Ese horario ya está ocupado"}
+
+    try:
+        execute("""UPDATE bookings_mirror
+                   SET court=%s, start_utc=%s, end_utc=%s, duration=%s, updated_at=NOW()
+                   WHERE match_id=%s""",
+                [court, utc_dt, end_new, duration, match_id])
+    except Exception as e:
+        logger.error(f"move update failed: {e}")
+        return {"ok": False, "error": "No se pudo mover"}
+    logger.info(f"Panel: reserva {match_id} movida a {court} {start_iso} por {user.get('sub')}")
     return {"ok": True}
 
 
