@@ -1129,6 +1129,13 @@ padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 18p
   </div>
 
   <div class="card">
+    <h2>🚫 Cancelación</h2>
+    <p class="sub">Con cuántas horas de anticipación puede el cliente cancelar en línea.</p>
+    <label class="fld">Horas mínimas antes</label>
+    <input class="t" type="number" name="cancel_horas" min="0" value="{_v('cancel_horas')}">
+  </div>
+
+  <div class="card">
     <h2>🎾 Canchas</h2>
     <p class="sub">Una cancha por línea, formato <code>Nombre|DEPORTE</code> (PADEL o FOOTBALL7).</p>
     <textarea class="t" name="canchas" rows="8">{_v('canchas')}</textarea>

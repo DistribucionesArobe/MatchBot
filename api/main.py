@@ -1390,7 +1390,7 @@ async def web_config():
         "sports": la.sports(),
         "dates": _web_dates(10),
         "price": price,
-        "cancel_hours": 12,
+        "cancel_hours": int(st.get_float("cancel_horas", 12)),
         "logo": logo,
         "hero": hero,
     })
@@ -1467,10 +1467,13 @@ async def web_reservar(request: Request):
 
 @app.get("/api/web/mis-reservas")
 async def web_mis_reservas(phone: str = Query(...)):
-    from api import local_availability as la
+    from api import local_availability as la, settings as st
     from datetime import datetime as _dt, timedelta as _td
     rsv = la.my_bookings(phone, include_past=False)
-    cancel_h = 12
+    try:
+        cancel_h = int(st.get_float("cancel_horas", 12))
+    except Exception:
+        cancel_h = 12
     now = _dt.utcnow()
     out = []
     for r in rsv:
@@ -1503,9 +1506,15 @@ async def web_cancelar(request: Request):
                   [mid], fetch_one=True)
     if not row or (row["phone10"] or "")[-10:] != phone:
         return JSONResponse({"ok": False, "error": "Reserva no encontrada"})
-    # política de cancelación
-    if row["start_utc"] and (row["start_utc"] - _dt.utcnow()).total_seconds() < 12 * 3600:
-        return JSONResponse({"ok": False, "error": "Ya es muy tarde para cancelar en línea. Llama al club."})
+    # política de cancelación (configurable)
+    from api import settings as st
+    try:
+        cancel_h = int(st.get_float("cancel_horas", 12))
+    except Exception:
+        cancel_h = 12
+    if row["start_utc"] and (row["start_utc"] - _dt.utcnow()).total_seconds() < cancel_h * 3600:
+        return JSONResponse({"ok": False,
+                             "error": f"Ya es muy tarde para cancelar en línea (mínimo {cancel_h} h antes). Llama al club."})
     mirror.mark_cancelled(mid)
     return JSONResponse({"ok": True})
 

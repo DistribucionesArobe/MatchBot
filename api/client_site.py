@@ -294,8 +294,9 @@ async function loadMine(){
   rsv.forEach(function(r){
     var dt=new Date(r.start_local);
     var el=document.createElement('div');el.className='rsv';
+    var ch=(CFG&&CFG.cancel_hours)||12;
     var cb=r.can_cancel?('<button class="btn danger" onclick=\'cancelRsv('+JSON.stringify(r.match_id)+')\'>Cancelar reserva</button>'):
-      '<div style="font-size:12px;color:var(--muted);margin-top:8px">Para cancelar, llama al club.</div>';
+      '<div style="font-size:12px;color:var(--muted);margin-top:8px">⏰ Para cancelar debe ser al menos '+ch+' h antes. Llama al club.</div>';
     el.innerHTML='<div class="when">'+DOW[dt.getDay()]+' '+dt.getDate()+' '+MONTHS[dt.getMonth()]+' · '+
       ('0'+dt.getHours()).slice(-2)+':'+('0'+dt.getMinutes()).slice(-2)+' h</div>'+
       '<div class="where">'+r.court+' · '+r.duration+' min</div><div class="tag">'+r.sport_label+'</div>'+cb;

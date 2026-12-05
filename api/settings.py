@@ -48,6 +48,7 @@ DEFAULTS = {
     "precio_respaldo": lambda: os.getenv("FALLBACK_PRICE", "300"),
     "precio_futbol": lambda: os.getenv("FOOTBALL_PRICE", "400"),
     "precio_clase": lambda: os.getenv("CLASS_PRICE", "600"),
+    "cancel_horas": "12",   # horas antes para que el cliente pueda cancelar en línea
     "paquetes_monedero": lambda: os.getenv("WALLET_PACKAGES", "1000:1300,2000:2300"),
     "tel_avisos": lambda: os.getenv("CLUB_NOTIFY_PHONE", "528342546466"),
     "tel_clases": lambda: os.getenv("CLASS_NOTIFY_PHONE", "528342546466"),
