@@ -46,6 +46,7 @@ DEFAULTS = {
     "h_dom_abre": "07:30",
     "h_dom_cierra": "21:30",
     "precio_respaldo": lambda: os.getenv("FALLBACK_PRICE", "300"),
+    "precio_futbol": lambda: os.getenv("FOOTBALL_PRICE", "400"),
     "precio_clase": lambda: os.getenv("CLASS_PRICE", "600"),
     "paquetes_monedero": lambda: os.getenv("WALLET_PACKAGES", "1000:1300,2000:2300"),
     "tel_avisos": lambda: os.getenv("CLUB_NOTIFY_PHONE", "528342546466"),

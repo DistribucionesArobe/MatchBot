@@ -119,8 +119,21 @@ def list_all() -> list[dict]:
 def price_for(court: str, local_dt: datetime, duration: int = 90) -> float:
     """Precio aplicable para esa cancha/fecha/hora. Fallback = precio_respaldo."""
     ensure_table()
+    # Precio base según deporte de la cancha (fútbol tiene su propio precio)
+    sport = ""
     try:
-        fallback = st.get_float("precio_respaldo", 0) or float(os.getenv("FALLBACK_PRICE", "300"))
+        from api import local_availability as la
+        for c in la.courts():
+            if c["name"] == court:
+                sport = c["sport"]
+                break
+    except Exception:
+        pass
+    try:
+        if "FOOT" in sport.upper() or "FUT" in sport.upper():
+            fallback = st.get_float("precio_futbol", 0) or float(os.getenv("FOOTBALL_PRICE", "400"))
+        else:
+            fallback = st.get_float("precio_respaldo", 0) or float(os.getenv("FALLBACK_PRICE", "300"))
     except Exception:
         fallback = float(os.getenv("FALLBACK_PRICE", "300"))
     try:

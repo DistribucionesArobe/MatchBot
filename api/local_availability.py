@@ -22,8 +22,14 @@ from api import settings as app_settings
 logger = logging.getLogger("matchbot.local_avail")
 
 OFFSET = int(os.getenv("CLUB_UTC_OFFSET", "-6"))
-DUR_DEFAULT = 90   # minutos por slot
+DUR_DEFAULT = 90   # minutos por slot (pádel)
 STEP = 30          # cada media hora
+# Duración por deporte (minutos)
+SPORT_DUR = {"FOOTBALL7": 60, "FUTSAL": 60, "FOOTBALL_OTHERS": 60}
+
+
+def sport_duration(sport: str) -> int:
+    return SPORT_DUR.get((sport or "").upper(), DUR_DEFAULT)
 
 # Canchas reales del club (default si el setting 'canchas' no está puesto)
 DEFAULT_COURTS = [
@@ -127,26 +133,27 @@ def availability(date_str: str, sport: str = None) -> list[dict]:
         if sport and c["sport"] != sport.upper():
             continue
         court_busy = busy.get(c["name"], [])
+        dur = sport_duration(c["sport"])
         slots = []
         t = open_min
-        while t + DUR_DEFAULT <= close_min:
+        while t + dur <= close_min:
             hh, mm = divmod(t, 60)
             local_dt = datetime.fromisoformat(f"{date_str}T{hh:02d}:{mm:02d}:00")
             start_utc = local_dt - timedelta(hours=OFFSET)
-            end_utc = start_utc + timedelta(minutes=DUR_DEFAULT)
+            end_utc = start_utc + timedelta(minutes=dur)
             if start_utc > now_utc:
                 overlap = any(s < end_utc and e > start_utc for s, e in court_busy)
                 if not overlap:
                     try:
                         from api import pricing
-                        price = pricing.price_for(c["name"], local_dt, DUR_DEFAULT)
+                        price = pricing.price_for(c["name"], local_dt, dur)
                     except Exception:
                         price = 0
                     slots.append({
                         "time": f"{hh:02d}:{mm:02d}",
                         "start_local": local_dt.strftime("%Y-%m-%dT%H:%M:%S"),
                         "start_utc": start_utc.strftime("%Y-%m-%dT%H:%M:%S"),
-                        "duration": DUR_DEFAULT,
+                        "duration": dur,
                         "price": price,
                     })
             t += STEP

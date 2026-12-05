@@ -570,14 +570,15 @@ PAGE = """<!DOCTYPE html>
 <title>MatchBot Manager — Club de Padel Victoria</title>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; }
-body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f6f7f9; color:#0f172a; display:flex; min-height:100vh; }
-.sidebar { width:200px; background:white; border-right:1px solid #e5e7eb; padding:1rem 0; flex-shrink:0; }
+html, body { height:100%; }
+body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f6f7f9; color:#0f172a; display:flex; height:100vh; overflow:hidden; margin:0; }
+.sidebar { width:200px; background:white; border-right:1px solid #e5e7eb; padding:1rem 0; flex-shrink:0; height:100vh; overflow-y:auto; }
 .brand { font-weight:800; font-size:1rem; padding:0 1.25rem 1rem; color:#0f172a; }
 .brand span { color:#10b981; }
 .nav-item { display:flex; align-items:center; gap:0.6rem; padding:0.65rem 1.25rem; font-size:0.85rem; color:#374151; cursor:pointer; border-left:3px solid transparent; text-decoration:none; }
 .nav-item:hover { background:#f3f4f6; }
 .nav-item.active { background:#ecfdf5; border-left-color:#10b981; color:#047857; font-weight:700; }
-.main { flex:1; padding:1.25rem 1.5rem; overflow-x:auto; }
+.main { flex:1; padding:1.25rem 1.5rem; height:100vh; overflow-y:auto; overflow-x:auto; }
 .topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem; }
 .topbar h1 { font-size:1.1rem; }
 .datenav { display:flex; align-items:center; gap:0.4rem; }
@@ -643,17 +644,18 @@ section.visible { display:block; }
 .userform label { font-size:0.8rem; color:#374151; margin-right:0.8rem; }
 .userform input, .userform select { border:1px solid #d1d5db; border-radius:8px; padding:6px 8px; margin:2px 6px 8px 0; }
 .modal-bg { display:none; position:fixed; inset:0; background:rgba(17,24,39,.45); z-index:50; align-items:center; justify-content:center; }
-.modal { background:white; border-radius:16px; padding:1.6rem; width:330px; box-shadow:0 20px 50px rgba(0,0,0,.2); }
-.modal h3 { margin:0 0 0.2rem; }
-.modal-sub { color:#6b7280; font-size:0.85rem; margin:0 0 1rem; }
-.modal label { display:block; font-size:0.8rem; color:#374151; margin-bottom:0.7rem; }
+.modal { background:white; border-radius:16px; padding:1.1rem 1.3rem; width:330px; max-width:94vw; max-height:88vh; overflow-y:auto; box-shadow:0 20px 50px rgba(0,0,0,.2); }
+.modal h3 { margin:0 0 0.2rem; font-size:1.05rem; }
+.modal-sub { color:#6b7280; font-size:0.82rem; margin:0 0 0.6rem; }
+.modal label { display:block; font-size:0.78rem; color:#374151; margin-bottom:0.5rem; }
 .modal input, .modal select { width:100%; border:1px solid #d1d5db; border-radius:8px; padding:8px; margin-top:3px; box-sizing:border-box; }
 .modal-btns { display:flex; gap:8px; justify-content:flex-end; margin-top:0.8rem; }
-.multi-toggle { display:flex; align-items:center; gap:8px; background:#fff7e6; border:1px solid #f0d9a0; border-radius:8px; padding:9px 10px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+.multi-toggle { display:flex; align-items:center; gap:7px; background:#fff7e6; border:1px solid #f0d9a0; border-radius:8px; padding:7px 9px; font-size:0.76rem; font-weight:600; cursor:pointer; }
 .multi-toggle input { width:auto; margin:0; }
-.court-checks { display:flex; flex-direction:column; gap:6px; margin-top:4px; max-height:168px; overflow:auto; }
-.cc { display:flex; align-items:center; gap:8px; background:#f3f8f6; border:1px solid #e3ece8; border-radius:8px; padding:8px 10px; font-size:0.82rem; margin:0; cursor:pointer; }
-.cc input { width:18px; height:18px; margin:0; accent-color:#2fa84a; }
+.court-checks { display:flex; flex-direction:column; gap:4px; margin-top:4px; max-height:150px; overflow:auto; }
+.cc { display:flex; align-items:center; gap:8px; background:#f3f8f6; border:1px solid #e3ece8; border-radius:7px; padding:6px 9px; font-size:0.8rem; margin:0; cursor:pointer; }
+.cc input { width:17px; height:17px; margin:0; accent-color:#2fa84a; flex:none; }
+.cc.todas { background:#eaf6ee; border-color:#bfe4cb; font-weight:700; }
 .cancelbtn { background:#f3f4f6; border:1px solid #d1d5db; border-radius:8px; padding:8px 14px; cursor:pointer; }
 .dangerbtn { background:#dc2626; color:white; border:none; border-radius:8px; padding:8px 14px; cursor:pointer; }
 .dangerbtn:disabled { opacity:0.6; }
@@ -672,9 +674,11 @@ section.visible { display:block; }
 .configform input.wide { width:330px; }
 .configform h4 { margin:0.8rem 0 0.5rem; font-size:0.85rem; color:#111827; }
 @media (max-width: 840px) {
-  body { flex-direction:column; }
-  .sidebar { width:100%; display:flex; flex-direction:row; align-items:center;
-             overflow-x:auto; padding:0.3rem 0.5rem; border-right:none;
+  html, body { height:auto; }
+  body { flex-direction:column; height:auto; overflow:visible; }
+  .main { height:auto; overflow-x:auto; overflow-y:visible; }
+  .sidebar { width:100%; height:auto; display:flex; flex-direction:row; align-items:center;
+             overflow-x:auto; overflow-y:visible; padding:0.3rem 0.5rem; border-right:none;
              border-bottom:1px solid #e5e7eb; position:sticky; top:0; z-index:40; background:white; }
   .brand { display:none; }
   .nav-item { white-space:nowrap; padding:0.5rem 0.6rem; border-left:none; font-size:0.78rem; }
@@ -748,7 +752,9 @@ section.visible { display:block; }
       <span>🎉 Reserva múltiple (varias canchas) — para fiestas/eventos</span></label>
     <label id="bm_court_single">Cancha<br><select name="court" id="bm_court">%COURT_OPTS%</select></label>
     <label id="bm_court_multi" style="display:none">Canchas (elige una o varias)
-      <div class="court-checks" id="bm_courts">%COURT_CHECKS%</div></label>
+      <div class="court-checks" id="bm_courts">
+        <label class="cc todas"><input type="checkbox" id="bm_all" onchange="toggleAll()"><span>✅ Todas las canchas</span></label>
+        %COURT_CHECKS%</div></label>
     <input type="hidden" name="date" value="%DAYISO%">
     <label>Hora de inicio<br><input type="time" name="time" id="bm_time" step="1800" required></label>
     <label>Duración<br><select name="duration" id="bm_dur">
@@ -808,8 +814,13 @@ function toggleMulti(){
   // al activar múltiple, marca la cancha que se había elegido
   if (on) {
     var sel = document.getElementById('bm_court').value;
-    document.querySelectorAll('#bm_courts input').forEach(function(c){ c.checked = (c.value === sel); });
+    document.querySelectorAll('#bm_courts input[name=courts]').forEach(function(c){ c.checked = (c.value === sel); });
+    document.getElementById('bm_all').checked = false;
   }
+}
+function toggleAll(){
+  var on = document.getElementById('bm_all').checked;
+  document.querySelectorAll('#bm_courts input[name=courts]').forEach(function(c){ c.checked = on; });
 }
 document.getElementById('bookmodal').addEventListener('click', function(e){
   if (e.target === this) closeBookModal();
@@ -1103,11 +1114,13 @@ padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 18p
     <h2>💲 Precios</h2>
     <p class="sub">Precio base por reserva. Para precios por hora o promos, usa el módulo de Precios.</p>
     <div class="two">
-      <div><label class="fld">Precio de respaldo (MXN)</label>
+      <div><label class="fld">Pádel — precio base (MXN)</label>
         <input class="t" type="number" name="precio_respaldo" value="{_v('precio_respaldo')}"></div>
-      <div><label class="fld">Precio de clase (MXN)</label>
-        <input class="t" type="number" name="precio_clase" value="{_v('precio_clase')}"></div>
+      <div><label class="fld">Fútbol — precio base (MXN)</label>
+        <input class="t" type="number" name="precio_futbol" value="{_v('precio_futbol')}"></div>
     </div>
+    <label class="fld">Precio de clase (MXN)</label>
+    <input class="t" type="number" name="precio_clase" value="{_v('precio_clase')}">
     <div class="links" style="margin-top:12px"><a href="/panel/precios">💲 Precios por día y hora →</a></div>
   </div>
 
