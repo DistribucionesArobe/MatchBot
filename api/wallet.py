@@ -224,6 +224,29 @@ def page_html(msg: str = "", ok: bool = True) -> str:
     else:
         lista = '<div class="empty">Nadie tiene saldo por ahora.</div>'
 
+    # Recargas recientes con quién las hizo
+    recientes = ""
+    try:
+        txs = [t for t in recent_tx(40) if float(t.get("amount") or 0) > 0][:15]
+    except Exception:
+        txs = []
+    if txs:
+        for t in txs:
+            who = _esc(t.get("created_by") or "—")
+            try:
+                cuando = t["created_at"].strftime("%d/%m %H:%M") if t.get("created_at") else ""
+            except Exception:
+                cuando = ""
+            nom = ""
+            try:
+                nom = customers.registered_name(t["phone10"]) or ""
+            except Exception:
+                pass
+            quien_cli = _esc(nom) if nom else f'+52 {t["phone10"]}'
+            recientes += (f'<div class="bal"><div><b>+${float(t["amount"]):.0f}</b> a {quien_cli}'
+                          f'<div class="bal-d">por <b>{who}</b> · {cuando}</div></div></div>')
+        recientes = f'<div class="card"><h2>🧾 Recargas recientes</h2>{recientes}</div>'
+
     aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
 
     return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
@@ -283,6 +306,7 @@ input,select{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--li
   <p class="sub">Solo cuenta el saldo no vencido.</p>
   {lista}
 </div>
+{recientes}
 </div>
 <script>
 function onTipo(){{

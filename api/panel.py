@@ -703,10 +703,8 @@ section.visible { display:block; }
 <div class="sidebar">
   <div class="brand">Match<span>Bot</span> Manager</div>
   <div class="nav-item active" data-s="calendario">📅 Calendario</div>
-  <div class="nav-item" data-s="reservas">📋 Reservas</div>
   <div class="nav-item" data-s="clientes">👥 Clientes</div>
   <div class="nav-item" data-s="premios">🎟️ Premios</div>
-  <div class="nav-item" data-s="pagos">💵 Pagos</div>
   <div class="nav-item" data-s="reportes">📊 Reportes</div>
   <div class="nav-item" data-s="torneos">🏆 Torneos</div>
   <a class="nav-item" href="/panel/recurrentes">🔁 Fijas</a>

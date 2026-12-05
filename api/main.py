@@ -401,10 +401,10 @@ async def api_wallet_recarga(request: Request):
             pass
 
     venc = f", vence en {days} días" if days and days > 0 else ", sin vencimiento"
+    quien = (user or {}).get("name") or (user or {}).get("sub") or "staff"
     new_balance = wallet.credit(p10, credited, paid,
                                 concept=f"Recarga (pagó ${paid:.0f}{venc})",
-                                created_by=(user or {}).get("sub", "api"),
-                                days=days)
+                                created_by=quien, days=days)
 
     # Avisar al cliente por WhatsApp
     try:
