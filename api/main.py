@@ -378,21 +378,33 @@ async def api_wallet_recarga(request: Request):
             return HTMLResponse(
                 "<h3>❌ Inicia sesión en el panel para registrar recargas.</h3>"
                 "<a href='/panel/login'>→ Iniciar sesión</a>", status_code=403)
+    from fastapi.responses import RedirectResponse
     phone = (form.get("phone") or "").strip()
+    name = (form.get("name") or "").strip()
     try:
         paid = float(form.get("paid") or 0)
         credited = float(form.get("credit") or 0)
+        days = int(form.get("days") or 30)
     except ValueError:
-        paid, credited = 0.0, 0.0
+        paid, credited, days = 0.0, 0.0, 30
     p10 = wallet._phone10(phone)
     if len(p10) != 10 or credited <= 0:
-        return HTMLResponse(
-            "<h3>❌ Revisa el teléfono (10 dígitos) y el monto a abonar.</h3>"
-            "<a href='/panel'>← Volver al panel</a>", status_code=400)
+        return RedirectResponse(
+            "/panel/monederos?ok=0&msg=Revisa el teléfono (10 díg.) y el monto",
+            status_code=302)
+    # Registrar nombre si lo dieron
+    if name:
+        try:
+            if not customers.registered_name(p10):
+                customers.save_name(p10, name.title(), source="panel")
+        except Exception:
+            pass
 
+    venc = f", vence en {days} días" if days and days > 0 else ", sin vencimiento"
     new_balance = wallet.credit(p10, credited, paid,
-                                concept=f"Recarga (pagó ${paid:.0f})",
-                                created_by=(user or {}).get("sub", "api"))
+                                concept=f"Recarga (pagó ${paid:.0f}{venc})",
+                                created_by=(user or {}).get("sub", "api"),
+                                days=days)
 
     # Avisar al cliente por WhatsApp
     try:
@@ -411,11 +423,9 @@ async def api_wallet_recarga(request: Request):
     except Exception as e:
         logger.error(f"wallet recarga notify failed: {e}")
 
-    return HTMLResponse(
-        f"<h3>✅ Recarga registrada: +${credited:.0f} a +52 {p10}.</h3>"
-        f"<p>Saldo actual: <b>${new_balance:.0f} MXN</b>. "
-        f"El cliente ya recibió aviso por WhatsApp.</p>"
-        f"<a href='/panel'>← Volver al panel</a>")
+    return RedirectResponse(
+        f"/panel/monederos?ok=1&msg=Recarga +${credited:.0f} a {p10} · saldo ${new_balance:.0f}",
+        status_code=302)
 
 
 @app.get("/api/voice/calling-settings")
@@ -2190,6 +2200,17 @@ async def panel_recurrente_cancel(request: Request):
         rid = 0
     recurring.cancel_rule(rid)
     return RedirectResponse("/panel/recurrentes?ok=1&msg=Serie cancelada", status_code=302)
+
+
+@app.get("/panel/monederos", response_class=HTMLResponse)
+async def panel_monederos_page(request: Request):
+    from api import auth, wallet
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    return HTMLResponse(wallet.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
 
 
 @app.get("/panel/config", response_class=HTMLResponse)

@@ -702,6 +702,7 @@ section.visible { display:block; }
   <div class="nav-item" data-s="reportes">📊 Reportes</div>
   <div class="nav-item" data-s="torneos">🏆 Torneos</div>
   <a class="nav-item" href="/panel/recurrentes">🔁 Fijas</a>
+  <a class="nav-item" href="/panel/monederos">💰 Monedero</a>
   <a class="nav-item" href="/panel/precios">💲 Precios</a>
   <a class="nav-item" href="/panel/festivos">📅 Festivos</a>
   %NAV_USUARIOS%
