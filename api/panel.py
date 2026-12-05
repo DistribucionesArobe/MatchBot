@@ -570,15 +570,14 @@ PAGE = """<!DOCTYPE html>
 <title>MatchBot Manager — Club de Padel Victoria</title>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; }
-html, body { height:100%; }
-body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f6f7f9; color:#0f172a; display:flex; height:100vh; overflow:hidden; margin:0; }
-.sidebar { width:200px; background:white; border-right:1px solid #e5e7eb; padding:1rem 0; flex-shrink:0; height:100vh; overflow-y:auto; }
+body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#f6f7f9; color:#0f172a; display:flex; min-height:100vh; margin:0; }
+.sidebar { width:200px; background:white; border-right:1px solid #e5e7eb; padding:1rem 0; flex-shrink:0; position:sticky; top:0; align-self:flex-start; height:100vh; overflow-y:auto; }
 .brand { font-weight:800; font-size:1rem; padding:0 1.25rem 1rem; color:#0f172a; }
 .brand span { color:#10b981; }
 .nav-item { display:flex; align-items:center; gap:0.6rem; padding:0.65rem 1.25rem; font-size:0.85rem; color:#374151; cursor:pointer; border-left:3px solid transparent; text-decoration:none; }
 .nav-item:hover { background:#f3f4f6; }
 .nav-item.active { background:#ecfdf5; border-left-color:#10b981; color:#047857; font-weight:700; }
-.main { flex:1; padding:1.25rem 1.5rem; height:100vh; overflow-y:auto; overflow-x:auto; }
+.main { flex:1; min-width:0; padding:1.25rem 1.5rem; overflow-x:auto; }
 .topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem; }
 .topbar h1 { font-size:1.1rem; }
 .datenav { display:flex; align-items:center; gap:0.4rem; }
