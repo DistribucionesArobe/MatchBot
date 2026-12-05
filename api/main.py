@@ -1563,7 +1563,11 @@ async def panel_create_booking(request: Request, ajax: int = Query(0)):
         return HTMLResponse("<h3>❌ Inicia sesión para crear reservas.</h3>"
                             "<a href='/panel/login'>→ Iniciar sesión</a>", status_code=403)
     form = await request.form()
-    court = (form.get("court") or "").strip()
+    # Una o varias canchas (reserva múltiple para fiestas/eventos)
+    courts_sel = [c.strip() for c in form.getlist("courts") if c.strip()]
+    single_court = (form.get("court") or "").strip()
+    courts_sel = courts_sel or ([single_court] if single_court else [])
+    multi = len(courts_sel) > 1
     date_str = (form.get("date") or "").strip()
     time_str = (form.get("time") or "").strip()[:5]
     name = (form.get("name") or "").strip()
@@ -1575,28 +1579,18 @@ async def panel_create_booking(request: Request, ajax: int = Query(0)):
     except ValueError:
         duration, players = 90, 4
     back = f"<p><a href='/panel?date={date_str}'>← Volver al calendario</a></p>"
-    if not (court and date_str and time_str and name):
+    if not (courts_sel and date_str and time_str and name):
         if ajax:
             return {"ok": False, "error": "Faltan datos (cancha, fecha, hora o nombre)"}
         return HTMLResponse(f"<h3>❌ Faltan datos (cancha, fecha, hora o nombre).</h3>{back}",
                             status_code=400)
 
-    # Reserva LOCAL (sin Playtomic). Validamos la cancha contra la config local.
-    from api import local_availability as la, mirror, settings as st
+    # Reserva LOCAL (sin Playtomic).
+    from api import local_availability as la, mirror, settings as st, pricing
     import uuid as _uuid
     from datetime import datetime as _dt, timedelta as _td
-    sport = None
-    for c in la.courts():
-        if c["name"] == court:
-            sport = c["sport"]
-            break
-    if sport is None:
-        if ajax:
-            return {"ok": False, "error": f"No encontré la cancha '{court}'"}
-        return HTMLResponse(f"<h3>❌ No encontré la cancha '{court}'.</h3>{back}",
-                            status_code=400)
+    court_sport = {c["name"]: c["sport"] for c in la.courts()}
 
-    # Hora local → UTC
     offset = int(os.getenv("CLUB_UTC_OFFSET", "-6"))
     try:
         local_dt = _dt.fromisoformat(f"{date_str}T{time_str}:00")
@@ -1607,56 +1601,62 @@ async def panel_create_booking(request: Request, ajax: int = Query(0)):
             return {"ok": False, "error": "Fecha u hora inválida"}
         return HTMLResponse(f"<h3>❌ Fecha u hora inválida.</h3>{back}", status_code=400)
 
-    # ¿Sigue libre?
-    if not la.is_slot_free(court, start_iso, duration):
-        if ajax:
-            return {"ok": False, "error": "Ese horario se acaba de ocupar"}
-        return HTMLResponse(f"<h3>😕 Ese horario se acaba de ocupar.</h3>{back}", status_code=502)
-
-    try:
-        from api import pricing
-        price = pricing.price_for(court, local_dt, duration)
-    except Exception:
-        try:
-            price = st.get_float("precio_respaldo", 0) or float(os.getenv("FALLBACK_PRICE", "300"))
-        except Exception:
-            price = float(os.getenv("FALLBACK_PRICE", "300"))
-
     cobro_txt = ("PAGO ÚNICO" if cobro == "single"
-                 else f"DIVIDIDO entre {players} (${price/max(players,1):.0f} c/u)")
-    notes = f"🖥️ Creada desde el panel por {user.get('name') or user.get('sub')} — {cobro_txt}"
+                 else f"DIVIDIDO entre {players}")
+    created, skipped, last_price = [], [], 0.0
+    for court in courts_sel:
+        sport = court_sport.get(court)
+        if sport is None:
+            skipped.append(f"{court} (no existe)")
+            continue
+        if not la.is_slot_free(court, start_iso, duration):
+            skipped.append(court)
+            continue
+        try:
+            price = pricing.price_for(court, local_dt, duration)
+        except Exception:
+            price = st.get_float("precio_respaldo", 0) or float(os.getenv("FALLBACK_PRICE", "300"))
+        last_price = price
+        notes = f"🖥️ Panel ({user.get('name') or user.get('sub')}) — {cobro_txt}"
+        if multi:
+            notes = "🎉 Reserva múltiple · " + notes
+        match_id = "panel-" + _uuid.uuid4().hex[:16]
+        try:
+            mirror.record(match_id=match_id, court=court, sport=sport, start_utc=start_iso,
+                          duration=duration, name=name, phone=phone, price=price,
+                          payment_type=("SINGLE" if cobro == "single" else "SPLIT"),
+                          source="panel", notes=notes)
+            execute("UPDATE bookings_mirror SET end_utc=%s WHERE match_id=%s",
+                    [utc_dt + _td(minutes=duration), match_id])
+            created.append(court)
+        except Exception as e:
+            logger.error(f"panel book mirror ({court}): {e}")
+            skipped.append(court)
 
-    match_id = "panel-" + _uuid.uuid4().hex[:16]
-    try:
-        mirror.record(match_id=match_id, court=court, sport=sport, start_utc=start_iso,
-                      duration=duration, name=name, phone=phone, price=price,
-                      payment_type=("SINGLE" if cobro == "single" else "SPLIT"),
-                      source="panel", notes=notes)
-        execute("UPDATE bookings_mirror SET end_utc=%s WHERE match_id=%s",
-                [utc_dt + _td(minutes=duration), match_id])
-    except Exception as e:
-        logger.error(f"panel book mirror: {e}")
+    if not created:
+        msg = "Esas canchas ya están ocupadas" if skipped else "No se pudo crear"
         if ajax:
-            return {"ok": False, "error": "No se pudo guardar"}
-        return HTMLResponse(f"<h3>😕 No se pudo guardar la reserva.</h3>{back}", status_code=502)
+            return {"ok": False, "error": msg}
+        return HTMLResponse(f"<h3>😕 {msg}.</h3>{back}", status_code=502)
 
-    # Cliente + sello si dio teléfono
+    # Cliente + sello (una vez)
     if phone and len(phone) >= 10:
         try:
             full = phone if len(phone) > 10 else "52" + phone
             customers.touch_booking(full, source="panel")
             if not customers.registered_name(full):
                 customers.save_name(full, name.title(), source="panel")
-            loyalty.record_booking(full, match_id, start_iso)
+            loyalty.record_booking(full, "panel-multi", start_iso)
         except Exception as e:
             logger.error(f"panel book customer/loyalty: {e}")
 
-    detalle = (f"{court} · {date_str} {time_str} · {duration} min · "
-               f"${price:.0f} MXN · {cobro_txt.lower()}")
     if ajax:
-        return {"ok": True, "name": name, "detalle": detalle}
-    return HTMLResponse(f"<h3>✅ Reserva creada para <b>{name}</b></h3>"
-                        f"<p>{detalle}</p>{back}")
+        return {"ok": True, "name": name, "multi": multi,
+                "created": len(created), "skipped": len(skipped)}
+    det = f"{', '.join(created)} · {date_str} {time_str} · {duration} min"
+    extra = f" · {len(skipped)} ocupadas" if skipped else ""
+    return HTMLResponse(f"<h3>✅ {len(created)} reserva(s) para <b>{name}</b></h3>"
+                        f"<p>{det}{extra}</p>{back}")
 
 
 BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://matchbot.live")

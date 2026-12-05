@@ -649,6 +649,11 @@ section.visible { display:block; }
 .modal label { display:block; font-size:0.8rem; color:#374151; margin-bottom:0.7rem; }
 .modal input, .modal select { width:100%; border:1px solid #d1d5db; border-radius:8px; padding:8px; margin-top:3px; box-sizing:border-box; }
 .modal-btns { display:flex; gap:8px; justify-content:flex-end; margin-top:0.8rem; }
+.multi-toggle { display:flex; align-items:center; gap:8px; background:#fff7e6; border:1px solid #f0d9a0; border-radius:8px; padding:9px 10px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+.multi-toggle input { width:auto; margin:0; }
+.court-checks { display:flex; flex-direction:column; gap:6px; margin-top:4px; max-height:168px; overflow:auto; }
+.cc { display:flex; align-items:center; gap:8px; background:#f3f8f6; border:1px solid #e3ece8; border-radius:8px; padding:8px 10px; font-size:0.82rem; margin:0; cursor:pointer; }
+.cc input { width:18px; height:18px; margin:0; accent-color:#2fa84a; }
 .cancelbtn { background:#f3f4f6; border:1px solid #d1d5db; border-radius:8px; padding:8px 14px; cursor:pointer; }
 .dangerbtn { background:#dc2626; color:white; border:none; border-radius:8px; padding:8px 14px; cursor:pointer; }
 .dangerbtn:disabled { opacity:0.6; }
@@ -739,7 +744,11 @@ section.visible { display:block; }
   <form class="modal" method="post" action="/api/panel/book">
     <h3>➕ Nueva reserva</h3>
     <p class="modal-sub" id="bm_court_label"></p>
-    <label>Cancha<br><select name="court" id="bm_court">%COURT_OPTS%</select></label>
+    <label class="multi-toggle"><input type="checkbox" id="bm_multi" onchange="toggleMulti()">
+      <span>🎉 Reserva múltiple (varias canchas) — para fiestas/eventos</span></label>
+    <label id="bm_court_single">Cancha<br><select name="court" id="bm_court">%COURT_OPTS%</select></label>
+    <label id="bm_court_multi" style="display:none">Canchas (elige una o varias)
+      <div class="court-checks" id="bm_courts">%COURT_CHECKS%</div></label>
     <input type="hidden" name="date" value="%DAYISO%">
     <label>Hora de inicio<br><input type="time" name="time" id="bm_time" step="1800" required></label>
     <label>Duración<br><select name="duration" id="bm_dur">
@@ -791,6 +800,17 @@ document.querySelectorAll('.nav-item[data-s]').forEach(function(it){
 // ── Crear reserva picando el calendario ──
 var PX_MIN = %PXMIN%, GRID_START = %GRIDSTART%, DAYISO = '%DAYISO%';
 function closeBookModal(){ document.getElementById('bookmodal').style.display='none'; }
+function toggleMulti(){
+  var on = document.getElementById('bm_multi').checked;
+  document.getElementById('bm_court_single').style.display = on ? 'none' : 'block';
+  document.getElementById('bm_court_multi').style.display = on ? 'block' : 'none';
+  document.getElementById('bm_court').disabled = on;
+  // al activar múltiple, marca la cancha que se había elegido
+  if (on) {
+    var sel = document.getElementById('bm_court').value;
+    document.querySelectorAll('#bm_courts input').forEach(function(c){ c.checked = (c.value === sel); });
+  }
+}
 document.getElementById('bookmodal').addEventListener('click', function(e){
   if (e.target === this) closeBookModal();
 });
@@ -811,7 +831,9 @@ document.querySelector('#bookmodal form').addEventListener('submit', function(e)
     .then(function(r){ return r.json(); })
     .then(function(d){
       if (d.ok) {
-        toast('✅ Reserva creada para ' + d.name + ' — actualizando calendario...');
+        var m = d.multi ? ('✅ ' + d.created + ' canchas reservadas para ' + d.name + (d.skipped ? ' (' + d.skipped + ' ocupadas)' : ''))
+                        : ('✅ Reserva creada para ' + d.name);
+        toast(m + ' — actualizando...');
         setTimeout(function(){ location.href = '/panel?date=' + DAYISO; }, 2500);
       } else {
         toast('😕 ' + (d.error || 'No se pudo crear'), true);
@@ -1247,6 +1269,9 @@ async def render_panel(playtomic, date_str: str = None, user: dict = None) -> st
         .replace("%GRIDSTART%", str(GRID_START_MIN))
         .replace("%DAYISO%", day.isoformat())
         .replace("%COURT_OPTS%", "".join(f'<option value="{_esc(c)}">{_esc(c)}</option>' for c in courts))
+        .replace("%COURT_CHECKS%", "".join(
+            f'<label class="cc"><input type="checkbox" name="courts" value="{_esc(c)}"><span>{_esc(c)}</span></label>'
+            for c in courts))
         .replace("%NAV_USUARIOS%", nav_usuarios)
         .replace("%USERCHIP%", userchip)
         .replace("%TORNEOS%", torneos_html())
