@@ -277,7 +277,8 @@ header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.92;font-size:
 .seg input{{display:none}}
 .seg input:checked+span{{color:var(--green-d)}}
 .seg label:has(input:checked){{background:#e7f5ec;border-color:var(--green)}}
-.todaybtn{{background:#fff4e0;color:#b8860b;border:1.5px solid #e9cf8a;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:800;cursor:pointer;margin-top:10px}}
+.quick{{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}}
+.todaybtn{{flex:1;background:#fff4e0;color:#b8860b;border:1.5px solid #e9cf8a;border-radius:10px;padding:10px 12px;font-size:14px;font-weight:800;cursor:pointer;white-space:nowrap}}
 .band-d{{color:var(--muted);font-size:13px;margin-top:3px}}
 .empty-b{{color:var(--muted);font-size:13px;background:transparent;border-style:dashed}}
 .x{{position:absolute;top:8px;right:8px;background:#fff;border:1.5px solid var(--line);color:var(--danger);
@@ -320,9 +321,16 @@ details{{margin-top:12px}} summary{{cursor:pointer;font-weight:700;color:var(--g
     </div>
     <label class="fld">Días (ninguno = todos)</label>
     <div class="checks">{dow_boxes}</div>
-    <label class="fld">Vigencia (opcional)</label>
-    <div class="two"><div><input type="date" name="date_start" id="d1" placeholder="Desde"></div><div><input type="date" name="date_end" id="d2"></div></div>
-    <button type="button" class="todaybtn" onclick="hoy()">⚡ Promo solo de HOY</button>
+    <label class="fld">Vigencia (opcional) — vacío = siempre</label>
+    <div class="two">
+      <div><label class="fld" style="margin-top:0">Desde</label><input type="date" name="date_start" id="d1"></div>
+      <div><label class="fld" style="margin-top:0">Hasta</label><input type="date" name="date_end" id="d2"></div>
+    </div>
+    <div class="quick">
+      <button type="button" class="todaybtn" onclick="rango(0)">⚡ Hoy</button>
+      <button type="button" class="todaybtn" onclick="rango(6)">📅 7 días</button>
+      <button type="button" class="todaybtn" onclick="finde()">🎾 Este fin</button>
+    </div>
     <details style="margin-top:12px">
       <summary>Más opciones (nombre, canchas)</summary>
       <label class="fld">Nombre (opcional)</label>
@@ -338,14 +346,24 @@ details{{margin-top:12px}} summary{{cursor:pointer;font-weight:700;color:var(--g
     document.getElementById('box-fijo').style.display=desc?'none':'block';
     document.getElementById('box-desc').style.display=desc?'block':'none';
   }}
-  function hoy(){{
-    var t=new Date();var s=t.getFullYear()+'-'+('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2);
-    document.getElementById('d1').value=s;document.getElementById('d2').value=s;
-    // sugerir modo descuento si está vacío
+  function iso(d){{return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);}}
+  function sugerirDesc(){{
     if(!document.querySelector('input[name=pct_off]').value){{
       document.querySelector('input[name=modo][value=desc]').checked=true;onModo();
       document.querySelector('input[name=pct_off]').value=50;
     }}
+  }}
+  function rango(dias){{
+    var t=new Date();var e=new Date();e.setDate(e.getDate()+dias);
+    document.getElementById('d1').value=iso(t);document.getElementById('d2').value=iso(e);
+    sugerirDesc();
+  }}
+  function finde(){{
+    var t=new Date();var g=t.getDay();           // 0=dom
+    var addSat=(6-g+7)%7;var sat=new Date();sat.setDate(t.getDate()+addSat);
+    var sun=new Date(sat);sun.setDate(sat.getDate()+1);
+    document.getElementById('d1').value=iso(sat);document.getElementById('d2').value=iso(sun);
+    sugerirDesc();
   }}
   </script>
 </div>
