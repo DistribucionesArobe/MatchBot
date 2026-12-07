@@ -38,6 +38,12 @@ PLAYTOMIC_PASSWORD = os.getenv("PLAYTOMIC_PASSWORD", "")
 # Club timezone offset from UTC (Cd. Victoria = -6)
 CLUB_UTC_OFFSET = int(os.getenv("CLUB_UTC_OFFSET", "-6"))
 
+# Dic 2026: Playtomic blindó el login (reCAPTCHA). El bot/voz ya NO pueden
+# reservar allá, así que operan 100% en el sistema local de MatchBot
+# (local_availability + bookings_mirror + pricing). Pon "0" en la env
+# MATCHBOT_LOCAL_ONLY para reactivar el modo Playtomic si algún día revive.
+LOCAL_ONLY = os.getenv("MATCHBOT_LOCAL_ONLY", "1") != "0"
+
 
 class PlaytomicClient:
     def __init__(self):
@@ -588,12 +594,74 @@ class PlaytomicClient:
         return d.isoformat()
 
     # ─── AVAILABILITY ───
+    def _local_availability(self, date_str: str) -> list:
+        """Disponibilidad desde el sistema local (sin Playtomic), en el formato
+        que espera el bot: [{name, resource_id, slots:[{time, price, duration,
+        resource_id, start(UTC iso)}]}]."""
+        try:
+            from api import local_availability as la, holidays
+            closed, _ = holidays.is_closed(date_str)
+            if closed:
+                return []
+            courts = la.availability(date_str)
+        except Exception as e:
+            logger.error(f"_local_availability failed: {e}")
+            return []
+        out = []
+        for c in courts:
+            slots = [{
+                "time": s["time"],
+                "price": float(s.get("price") or 0),
+                "duration": s["duration"],
+                "resource_id": c["name"],
+                "start": s["start_utc"],
+            } for s in c["slots"]]
+            if slots:
+                out.append({"name": c["name"], "resource_id": c["name"], "slots": slots})
+        return out
+
+    async def _create_booking_local(self, court, start_time, duration, name,
+                                    phone, price, notes, payment_mode, source):
+        """Crea la reserva en el espejo local (sin Playtomic). court = nombre."""
+        import uuid as _uuid
+        from api import local_availability as la, mirror, customers, pricing
+        court = (court or "").strip()
+        sport = next((c["sport"] for c in la.courts() if c["name"] == court), None)
+        if sport is None:
+            return {"error": f"Cancha '{court}' no existe"}
+        if not la.is_slot_free(court, start_time, duration):
+            return {"error": "slot_locked"}
+        try:
+            if not price or float(price) <= 0:
+                local_dt = datetime.fromisoformat(start_time[:19]) + timedelta(hours=CLUB_UTC_OFFSET)
+                price = pricing.price_for(court, local_dt, duration)
+        except Exception:
+            pass
+        mid = f"{source or 'bot'}-" + _uuid.uuid4().hex[:16]
+        try:
+            mirror.record(match_id=mid, court=court, sport=sport, start_utc=start_time,
+                          duration=duration, name=name, phone=phone, price=float(price or 0),
+                          payment_type=("SINGLE" if payment_mode == "single" else "SPLIT"),
+                          source=(source or "bot"), notes=(notes or ""))
+            start_dt = datetime.fromisoformat(start_time[:19])
+            from db.database import execute as _ex
+            _ex("UPDATE bookings_mirror SET end_utc=%s WHERE match_id=%s",
+                [start_dt + timedelta(minutes=duration), mid])
+            if phone:
+                customers.touch_booking(phone, source=(source or "bot"))
+        except Exception as e:
+            logger.error(f"_create_booking_local failed: {e}")
+            return {"error": str(e)[:150]}
+        return {"success": True, "match_id": mid}
+
     async def get_availability(self, date_str: str) -> list:
         """
         Get court availability for a given date (local).
         date_str: 'YYYY-MM-DD' in LOCAL timezone.
         Returns list of available slots grouped by court, with LOCAL times.
         """
+        if LOCAL_ONLY:
+            return self._local_availability(date_str)
         # Ensure we're authenticated (Manager proxy requires auth for all endpoints)
         await self.ensure_auth()
         # Load court names first
@@ -767,6 +835,13 @@ class PlaytomicClient:
                               duration: int = 90, players: int = 4) -> float | None:
         """Get the real price for a slot via the Manager's own pricing
         endpoint (POST /v1/matches/calculate_pricing). Returns MXN total."""
+        if LOCAL_ONLY:
+            try:
+                from api import pricing
+                local_dt = datetime.fromisoformat(start_iso_utc.rstrip("Z")[:19]) + timedelta(hours=CLUB_UTC_OFFSET)
+                return pricing.price_for(resource_id, local_dt, duration)
+            except Exception:
+                return None
         await self.ensure_tenant_auth()
         if not self.tenant_token:
             return None
@@ -1073,6 +1148,10 @@ class PlaytomicClient:
         separately via the dedicated addPlayer endpoint.
         start_time should be in UTC ISO format (as returned by availability).
         """
+        if LOCAL_ONLY:
+            return await self._create_booking_local(
+                resource_id, start_time, duration, customer_name,
+                customer_phone, slot_price, private_notes, payment_mode, source)
         await self.ensure_tenant_auth()
         if not self.tenant_token:
             return {"error": "No se pudo obtener token de manager Playtomic"}
@@ -1506,6 +1585,13 @@ class PlaytomicClient:
         el Manager de Playtomic. Siempre como guest con id de 4 partes
         (guest:{tenant}:{ts}:{hex}) — NUNCA ligar user_id numérico aquí
         (eso corrompe el detalle del Manager). Elige el equipo con lugar."""
+        if LOCAL_ONLY:
+            try:
+                from api import customers
+                return customers.add_guest(match_id, name, phone or "", added_by="bot")
+            except Exception as e:
+                logger.error(f"add_guest_player local failed: {e}")
+                return False
         await self.ensure_tenant_auth()
         if not self.tenant_token:
             return False
@@ -1589,6 +1675,23 @@ class PlaytomicClient:
         digits = customer_phone.lstrip("+").strip()[-10:]
         if not digits:
             return []
+
+        if LOCAL_ONLY:
+            try:
+                from api import local_availability as la
+                out = []
+                for b in la.my_bookings(customer_phone, include_past=False):
+                    start_utc = b["start_local"] - timedelta(hours=CLUB_UTC_OFFSET)
+                    out.append({
+                        "match_id": b["match_id"],
+                        "start": start_utc.strftime("%Y-%m-%dT%H:%M:%S"),
+                        "resource_name": b["court"],
+                    })
+                out.sort(key=lambda x: x["start"])
+                return out[:10]
+            except Exception as e:
+                logger.error(f"find_customer_matches local failed: {e}")
+                return []
 
         matches = await self.list_matches()
         now_utc_iso = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
@@ -1832,6 +1935,14 @@ class PlaytomicClient:
 
     async def cancel_match(self, match_id: str) -> dict:
         """Cancel/delete a match by ID. Requires tenant auth."""
+        if LOCAL_ONLY:
+            try:
+                from api import mirror
+                mirror.mark_cancelled(match_id)
+                return {"success": True, "match_id": match_id}
+            except Exception as e:
+                logger.error(f"cancel_match local failed: {e}")
+                return {"error": str(e)[:150]}
         await self.ensure_tenant_auth()
         if not self.tenant_token:
             return {"error": "No tenant token"}
