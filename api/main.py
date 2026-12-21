@@ -2245,7 +2245,7 @@ async def panel_salon_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
-    return HTMLResponse(salon.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+    return HTMLResponse(salon.panel_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
 
 
 @app.post("/api/panel/salon/maestro")
@@ -2257,33 +2257,8 @@ async def panel_salon_maestro(request: Request):
         return RedirectResponse("/panel/login", status_code=302)
     f = await request.form()
     res = salon.add_teacher(f.get("name", ""), f.get("phone", ""), f.get("rate", 0))
-    m = "Maestro guardado" if res.get("ok") else res.get("error", "Error")
+    m = "Profesor guardado" if res.get("ok") else res.get("error", "Error")
     return RedirectResponse(f"/panel/salon?ok={1 if res.get('ok') else 0}&msg={m}", status_code=302)
-
-
-@app.post("/api/panel/salon/reservar")
-async def panel_salon_reservar(request: Request):
-    from api import auth, salon
-    from fastapi.responses import RedirectResponse
-    user = auth.current_user(request)
-    if not user:
-        return RedirectResponse("/panel/login", status_code=302)
-    f = await request.form()
-    start = f"{f.get('fecha','')}T{(f.get('hora','') or '')[:5]}:00"
-    try:
-        horas = float(f.get("horas") or 1)
-    except ValueError:
-        horas = 1
-    tname = ""
-    t = salon.teacher_by_phone(f.get("phone", ""))
-    if t:
-        tname = f"{t['name']} (clase)"
-    res = salon.book(f.get("phone", ""), tname or "Salón", start, hours=horas,
-                     created_by=(user.get("name") or user.get("sub") or "panel"))
-    if res.get("ok"):
-        return RedirectResponse(f"/panel/salon?ok=1&msg=Reserva de Salón · cargo ${res.get('price',0):.0f}",
-                                status_code=302)
-    return RedirectResponse(f"/panel/salon?ok=0&msg={res.get('error','Error')}", status_code=302)
 
 
 @app.post("/api/panel/salon/pago")
@@ -2294,10 +2269,44 @@ async def panel_salon_pago(request: Request):
     if not user:
         return RedirectResponse("/panel/login", status_code=302)
     f = await request.form()
-    res = salon.add_payment(f.get("phone", ""), f.get("amount", 0), f.get("note", ""),
-                            created_by=(user.get("name") or user.get("sub") or "panel"))
+    res = salon.add_payment(f.get("alumno", ""), f.get("amount", 0), f.get("prof", ""),
+                            f.get("note", ""), created_by=(user.get("name") or user.get("sub") or "panel"))
     m = "Pago registrado" if res.get("ok") else res.get("error", "Error")
     return RedirectResponse(f"/panel/salon?ok={1 if res.get('ok') else 0}&msg={m}", status_code=302)
+
+
+# ─── Página pública del alumno (link del profesor) ───
+@app.get("/clase/{slug}", response_class=HTMLResponse)
+async def clase_page(slug: str, request: Request):
+    from api import salon
+    qs = request.query_params
+    return HTMLResponse(salon.student_html(slug, qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.post("/clase/{slug}/reservar")
+async def clase_reservar(slug: str, request: Request):
+    from api import salon
+    from fastapi.responses import RedirectResponse
+    f = await request.form()
+    start = f"{f.get('fecha','')}T{(f.get('hora','') or '')[:5]}:00"
+    res = salon.book_class(slug, f.get("name", ""), f.get("phone", ""), start, hours=1)
+    if res.get("ok"):
+        return RedirectResponse(f"/clase/{slug}?ok=1&msg=¡Clase reservada! Cargo ${res.get('charge',0):.0f}",
+                                status_code=302)
+    return RedirectResponse(f"/clase/{slug}?ok=0&msg={res.get('error','Error')}", status_code=302)
+
+
+@app.get("/clase/{slug}/mis")
+async def clase_mis(slug: str, phone: str = Query(...)):
+    from api import salon
+    prof = salon.teacher_by_slug(slug)
+    p10 = prof["phone10"] if prof else None
+    ac = salon.alumno_account(phone, p10)
+    cls = salon.alumno_classes(phone)
+    DIAS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
+    lista = [{"cuando": (f"{DIAS[c['local'].weekday()]} {c['local'].day} · {c['local'].strftime('%H:%M')}" if c['local'] else ""),
+              "charge": c["charge"]} for c in cls]
+    return JSONResponse({**ac, "lista": lista})
 
 
 @app.get("/panel/usuarios", response_class=HTMLResponse)

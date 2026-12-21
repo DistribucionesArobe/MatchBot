@@ -1,18 +1,23 @@
 """
-MatchBot — Salón (unidad rentable por hora) + cuenta corriente por maestro.
+MatchBot — Clases / Salón por profesor, con link para alumnos.
 
-El Salón se renta en bloques de 1 hora. Los maestros dan clases ahí y el
-sistema lleva su cuenta:
-  - horas usadas  = suma de la duración de sus reservas de Salón
-  - cargo         = suma del precio de esas reservas (tarifa del maestro × horas)
-  - pagado        = suma de sus pagos registrados
-  - saldo         = cargo − pagado   (lo que debe)
+Modelo:
+  - El club da de alta a cada PROFESOR (nombre, teléfono, precio por clase).
+    Cada profesor tiene un LINK propio (/clase/{slug}) que comparte con sus
+    alumnos.
+  - El ALUMNO entra por ese link, reserva su clase (bloques de 1 h) y ve su
+    cuenta: clases tomadas, cuánto lleva y cuánto ha pagado (saldo).
+  - El club registra los pagos de cada alumno.
 
-Las reservas de Salón viven en bookings_mirror (court='Salón', source='salon',
-phone10 = teléfono del maestro). Los pagos en salon_payments.
+Datos:
+  - salon_teachers  : profesores (slug único)
+  - salon_classes   : cada clase (profesor, alumno, cuándo, horas, cargo)
+  - salon_payments  : pagos por alumno
+La clase también bloquea el espacio 'Salón' en bookings_mirror.
 """
 import logging
 import os
+import secrets
 from datetime import datetime, timedelta
 
 from db.database import execute
@@ -22,91 +27,93 @@ logger = logging.getLogger("matchbot.salon")
 
 OFFSET = int(os.getenv("CLUB_UTC_OFFSET", "-6"))
 COURT = "Salón"
+BASE = os.getenv("PUBLIC_BASE_URL", "https://matchbot.live")
 
 
-def _p10(phone: str) -> str:
+def _p10(phone):
     d = "".join(c for c in (phone or "") if c.isdigit())
     return d[-10:] if len(d) >= 10 else d
 
 
+def _esc(s):
+    return (str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
 def ensure_tables():
-    execute("""
-        CREATE TABLE IF NOT EXISTS salon_teachers (
-            id SERIAL PRIMARY KEY,
-            name TEXT,
-            phone10 TEXT UNIQUE,
-            rate NUMERIC(10,2) DEFAULT 0,
-            active BOOLEAN DEFAULT TRUE,
-            created_at TIMESTAMP DEFAULT NOW()
-        )
-    """)
-    execute("""
-        CREATE TABLE IF NOT EXISTS salon_payments (
-            id SERIAL PRIMARY KEY,
-            phone10 TEXT,
-            amount NUMERIC(10,2),
-            note TEXT,
-            created_by TEXT,
-            created_at TIMESTAMP DEFAULT NOW()
-        )
-    """)
-    # Asegura que exista el espacio "Salón" en la config de canchas
+    execute("""CREATE TABLE IF NOT EXISTS salon_teachers (
+        id SERIAL PRIMARY KEY, name TEXT, phone10 TEXT UNIQUE, rate NUMERIC(10,2) DEFAULT 0,
+        slug TEXT UNIQUE, active BOOLEAN DEFAULT TRUE, created_at TIMESTAMP DEFAULT NOW())""")
+    execute("""CREATE TABLE IF NOT EXISTS salon_classes (
+        id SERIAL PRIMARY KEY, prof10 TEXT, alumno10 TEXT, alumno_name TEXT,
+        start_utc TIMESTAMP, hours NUMERIC(4,1) DEFAULT 1, charge NUMERIC(10,2) DEFAULT 0,
+        match_id TEXT, created_at TIMESTAMP DEFAULT NOW())""")
+    execute("""CREATE TABLE IF NOT EXISTS salon_payments (
+        id SERIAL PRIMARY KEY, alumno10 TEXT, prof10 TEXT, amount NUMERIC(10,2),
+        note TEXT, created_by TEXT, created_at TIMESTAMP DEFAULT NOW())""")
     try:
         from api import settings as st
-        names = [c["name"] for c in la.courts()]
-        if COURT not in names:
+        if COURT not in [c["name"] for c in la.courts()]:
             raw = st.get("canchas", "")
             st.set_value("canchas", (raw.rstrip() + "\n" + f"{COURT}|SALON").strip())
     except Exception as e:
         logger.warning(f"salon ensure court failed: {e}")
 
 
-# ─── Maestros ───
-def add_teacher(name, phone, rate) -> dict:
+# ─── Profesores ───
+def add_teacher(name, phone, rate):
     ensure_tables()
-    p10 = _p10(phone)
-    name = (name or "").strip()[:80]
+    p10 = _p10(phone); name = (name or "").strip()[:80]
     if not name or len(p10) < 10:
         return {"ok": False, "error": "Nombre y teléfono (10 díg.) requeridos"}
     try:
         rate = float(rate or 0)
     except (TypeError, ValueError):
         rate = 0
+    ex = execute("SELECT slug FROM salon_teachers WHERE phone10=%s", [p10], fetch_one=True)
+    slug = (ex or {}).get("slug") or secrets.token_urlsafe(5).replace("_", "").replace("-", "")[:7].lower()
     try:
-        execute("""INSERT INTO salon_teachers (name, phone10, rate) VALUES (%s,%s,%s)
-                   ON CONFLICT (phone10) DO UPDATE SET name=EXCLUDED.name,
-                     rate=EXCLUDED.rate, active=TRUE""", [name, p10, rate])
+        execute("""INSERT INTO salon_teachers (name, phone10, rate, slug) VALUES (%s,%s,%s,%s)
+                   ON CONFLICT (phone10) DO UPDATE SET name=EXCLUDED.name, rate=EXCLUDED.rate, active=TRUE""",
+                [name, p10, rate, slug])
     except Exception as e:
         logger.error(f"add_teacher failed: {e}")
         return {"ok": False, "error": "No se pudo guardar"}
     return {"ok": True}
 
 
-def set_teacher_active(phone, active: bool):
-    execute("UPDATE salon_teachers SET active=%s WHERE phone10=%s", [active, _p10(phone)])
+def teacher_by_slug(slug):
+    r = execute("SELECT * FROM salon_teachers WHERE slug=%s AND active=TRUE", [(slug or "").strip().lower()], fetch_one=True)
+    return dict(r) if r else None
 
 
-def teacher_by_phone(phone) -> dict | None:
-    row = execute("SELECT * FROM salon_teachers WHERE phone10=%s", [_p10(phone)], fetch_one=True)
-    return dict(row) if row else None
+def teacher_by_phone(phone):
+    r = execute("SELECT * FROM salon_teachers WHERE phone10=%s", [_p10(phone)], fetch_one=True)
+    return dict(r) if r else None
 
 
-def list_teachers() -> list[dict]:
+def list_teachers():
     ensure_tables()
     try:
         rows = execute("SELECT * FROM salon_teachers ORDER BY name", fetch_all=True) or []
-    except Exception as e:
-        logger.error(f"list_teachers failed: {e}")
-        return []
+    except Exception:
+        rows = []
     return [dict(r) for r in rows]
 
 
-# ─── Uso del Salón (reserva) ───
-def book(phone, name, start_local_iso, hours: float = 1.0, price=None, created_by="panel") -> dict:
-    """Registra una reserva de Salón a nombre de un maestro (o cliente)."""
+def set_teacher_active(phone, active):
+    execute("UPDATE salon_teachers SET active=%s WHERE phone10=%s", [bool(active), _p10(phone)])
+
+
+# ─── Clases (reserva del alumno) ───
+def book_class(slug, alumno_name, alumno_phone, start_local_iso, hours=1.0):
     ensure_tables()
     import uuid as _uuid
-    p10 = _p10(phone)
+    prof = teacher_by_slug(slug)
+    if not prof:
+        return {"ok": False, "error": "Link de profesor no válido"}
+    a10 = _p10(alumno_phone); alumno_name = (alumno_name or "").strip()[:80]
+    if not alumno_name or len(a10) < 10:
+        return {"ok": False, "error": "Pon tu nombre y teléfono (10 díg.)"}
     try:
         local_dt = datetime.fromisoformat(start_local_iso[:19])
     except Exception:
@@ -114,182 +121,251 @@ def book(phone, name, start_local_iso, hours: float = 1.0, price=None, created_b
     dur = int(round(float(hours) * 60))
     start_utc = local_dt - timedelta(hours=OFFSET)
     start_iso = start_utc.strftime("%Y-%m-%dT%H:%M:%S")
-    # Precio: el dado, o tarifa del maestro × horas
-    if price in (None, ""):
-        t = teacher_by_phone(p10)
-        rate = float(t["rate"]) if t else 0
-        price = rate * float(hours)
-    try:
-        price = float(price)
-    except (TypeError, ValueError):
-        price = 0
+    if local_dt < datetime.utcnow() + timedelta(hours=OFFSET):
+        return {"ok": False, "error": "Elige una fecha y hora futura"}
     if not la.is_slot_free(COURT, start_iso, dur):
-        return {"ok": False, "error": "El Salón ya está ocupado a esa hora"}
-    mid = "salon-" + _uuid.uuid4().hex[:16]
+        return {"ok": False, "error": "El Salón ya está ocupado a esa hora. Elige otra."}
+    charge = float(prof["rate"]) * float(hours)
+    mid = "clase-" + _uuid.uuid4().hex[:16]
     try:
-        mirror.record(match_id=mid, court=COURT, sport="SALON", start_utc=start_iso,
-                      duration=dur, name=(name or "Salón"), phone=p10, price=price,
-                      payment_type="SALON", source="salon",
-                      notes=f"Salón · {hours:g} h · creada por {created_by}")
+        mirror.record(match_id=mid, court=COURT, sport="SALON", start_utc=start_iso, duration=dur,
+                      name=f"Clase: {alumno_name} con {prof['name']}", phone=a10, price=charge,
+                      payment_type="CLASE", source="clase",
+                      notes=f"Clase con {prof['name']} · {hours:g} h")
         execute("UPDATE bookings_mirror SET end_utc=%s WHERE match_id=%s",
                 [start_utc + timedelta(minutes=dur), mid])
+        execute("""INSERT INTO salon_classes (prof10, alumno10, alumno_name, start_utc, hours, charge, match_id)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                [prof["phone10"], a10, alumno_name, start_utc, hours, charge, mid])
+        from api import customers
+        customers.touch_booking(a10, source="clase")
+        if not customers.registered_name(a10):
+            customers.save_name(a10, alumno_name.title(), source="clase")
     except Exception as e:
-        logger.error(f"salon book failed: {e}")
+        logger.error(f"book_class failed: {e}")
         return {"ok": False, "error": "No se pudo guardar"}
-    return {"ok": True, "match_id": mid, "price": price}
+    return {"ok": True, "charge": charge, "prof": prof["name"]}
 
 
-# ─── Pagos ───
-def add_payment(phone, amount, note="", created_by="panel") -> dict:
+def alumno_account(alumno_phone, prof10=None):
+    a10 = _p10(alumno_phone)
+    q = "SELECT COALESCE(SUM(charge),0) AS cargo, COALESCE(SUM(hours),0) AS horas, COUNT(*) AS n FROM salon_classes WHERE alumno10=%s"
+    p = [a10]
+    if prof10:
+        q += " AND prof10=%s"; p.append(prof10)
+    c = execute(q, p, fetch_one=True) or {}
+    pq = "SELECT COALESCE(SUM(amount),0) AS pagado FROM salon_payments WHERE alumno10=%s"
+    pp = [a10]
+    if prof10:
+        pq += " AND prof10=%s"; pp.append(prof10)
+    pg = execute(pq, pp, fetch_one=True) or {}
+    cargo = float(c.get("cargo") or 0); pagado = float(pg.get("pagado") or 0)
+    return {"clases": int(c.get("n") or 0), "horas": float(c.get("horas") or 0),
+            "cargo": cargo, "pagado": pagado, "saldo": cargo - pagado}
+
+
+def alumnos_de_profe(prof10):
+    rows = execute("""SELECT alumno10, MAX(alumno_name) AS nombre, COUNT(*) AS n,
+                             COALESCE(SUM(charge),0) AS cargo, COALESCE(SUM(hours),0) AS horas
+                      FROM salon_classes WHERE prof10=%s GROUP BY alumno10
+                      ORDER BY MAX(start_utc) DESC""", [prof10], fetch_all=True) or []
+    out = []
+    for r in rows:
+        ac = alumno_account(r["alumno10"], prof10)
+        out.append({"phone10": r["alumno10"], "nombre": r["nombre"], **ac})
+    return out
+
+
+def alumno_classes(alumno_phone, future_only=False):
+    a10 = _p10(alumno_phone)
+    rows = execute("""SELECT c.*, t.name AS prof_name FROM salon_classes c
+                      LEFT JOIN salon_teachers t ON t.phone10=c.prof10
+                      WHERE c.alumno10=%s ORDER BY c.start_utc DESC LIMIT 60""",
+                   [a10], fetch_all=True) or []
+    out = []
+    now = datetime.utcnow()
+    for r in rows:
+        if future_only and r["start_utc"] and r["start_utc"] < now:
+            continue
+        loc = r["start_utc"] + timedelta(hours=OFFSET) if r["start_utc"] else None
+        out.append({"prof": r["prof_name"], "local": loc, "hours": float(r["hours"] or 1),
+                    "charge": float(r["charge"] or 0)})
+    return out
+
+
+def add_payment(alumno_phone, amount, prof_phone="", note="", created_by="panel"):
     ensure_tables()
-    p10 = _p10(phone)
+    a10 = _p10(alumno_phone); p10 = _p10(prof_phone)
     try:
         amount = float(amount)
     except (TypeError, ValueError):
         return {"ok": False, "error": "Monto inválido"}
-    if len(p10) < 10 or amount <= 0:
-        return {"ok": False, "error": "Teléfono y monto requeridos"}
+    if len(a10) < 10 or amount <= 0:
+        return {"ok": False, "error": "Alumno y monto requeridos"}
     try:
-        execute("""INSERT INTO salon_payments (phone10, amount, note, created_by)
-                   VALUES (%s,%s,%s,%s)""", [p10, amount, note[:120], created_by])
+        execute("""INSERT INTO salon_payments (alumno10, prof10, amount, note, created_by)
+                   VALUES (%s,%s,%s,%s,%s)""", [a10, p10, amount, (note or "")[:120], created_by])
     except Exception as e:
         logger.error(f"salon add_payment failed: {e}")
         return {"ok": False, "error": "No se pudo guardar"}
     return {"ok": True}
 
 
-# ─── Cuenta ───
-def account(phone) -> dict:
-    """Cuenta de un maestro: horas, cargo, pagado, saldo."""
-    p10 = _p10(phone)
-    try:
-        u = execute("""SELECT COALESCE(SUM(duration),0) AS mins, COALESCE(SUM(price),0) AS cargo
-                       FROM bookings_mirror
-                       WHERE court=%s AND phone10=%s AND COALESCE(status,'') NOT ILIKE '%%CANCEL%%'""",
-                    [COURT, p10], fetch_one=True) or {}
-        pg = execute("SELECT COALESCE(SUM(amount),0) AS pagado FROM salon_payments WHERE phone10=%s",
-                     [p10], fetch_one=True) or {}
-    except Exception as e:
-        logger.error(f"salon account failed: {e}")
-        return {"horas": 0, "cargo": 0, "pagado": 0, "saldo": 0}
-    horas = float(u.get("mins") or 0) / 60.0
-    cargo = float(u.get("cargo") or 0)
-    pagado = float(pg.get("pagado") or 0)
-    return {"horas": round(horas, 1), "cargo": cargo, "pagado": pagado, "saldo": cargo - pagado}
-
-
-def _esc(s) -> str:
-    return (str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
-
-
-def page_html(msg: str = "", ok: bool = True) -> str:
+# ─── PÁGINA ADMIN (panel) ───
+def panel_html(msg="", ok=True):
     teachers = list_teachers()
-    today = (datetime.utcnow() + timedelta(hours=OFFSET)).date().isoformat()
-    opts = "".join(f'<option value="{_esc(t["phone10"])}">{_esc(t["name"])} · ${float(t["rate"]):.0f}/h</option>'
-                   for t in teachers if t.get("active"))
-    rows = ""
-    for t in teachers:
-        ac = account(t["phone10"])
-        estado = '✅' if t.get("active") else '⛔'
-        saldo_cls = "deuda" if ac["saldo"] > 0.5 else "alcorriente"
-        rows += (
-            f'<div class="tr"><div class="ti"><b>{_esc(t["name"])}</b> {estado}'
-            f'<div class="td">+52 {_esc(t["phone10"])} · ${float(t["rate"]):.0f}/h · {ac["horas"]:g} h usadas</div></div>'
-            f'<div class="tnums"><div><span class="lbl2">Cargo</span>${ac["cargo"]:.0f}</div>'
-            f'<div><span class="lbl2">Pagado</span>${ac["pagado"]:.0f}</div>'
-            f'<div class="{saldo_cls}"><span class="lbl2">Saldo</span>${ac["saldo"]:.0f}</div></div></div>')
-    lista = rows or '<div class="empty">Aún no hay maestros. Agrega el primero arriba.</div>'
     aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+    blocks = ""
+    for t in teachers:
+        link = f"{BASE}/clase/{t['slug']}"
+        estado = "✅" if t.get("active") else "⛔"
+        als = alumnos_de_profe(t["phone10"])
+        arows = ""
+        for a in als:
+            scls = "deuda" if a["saldo"] > 0.5 else "ok2"
+            arows += (f'<div class="al"><div><b>{_esc(a["nombre"])}</b>'
+                      f'<div class="td">+52 {_esc(a["phone10"])} · {a["clases"]} clases · {a["horas"]:g} h</div></div>'
+                      f'<div class="anums"><span>cargo ${a["cargo"]:.0f}</span><span>pag ${a["pagado"]:.0f}</span>'
+                      f'<span class="{scls}">saldo ${a["saldo"]:.0f}</span>'
+                      f'<form method="post" action="/api/panel/salon/pago" class="pf">'
+                      f'<input type="hidden" name="alumno" value="{_esc(a["phone10"])}">'
+                      f'<input type="hidden" name="prof" value="{_esc(t["phone10"])}">'
+                      f'<input type="number" name="amount" placeholder="$ pago" min="0" step="10" required>'
+                      f'<button class="mini">Pagar</button></form></div>')
+        arows = arows or '<div class="td" style="padding:8px 0">Aún sin alumnos.</div>'
+        blocks += (
+            f'<div class="card"><div class="ph"><h2>{estado} {_esc(t["name"])}</h2>'
+            f'<span class="rate">${float(t["rate"]):.0f}/clase</span></div>'
+            f'<div class="linkrow"><input value="{link}" readonly onclick="this.select()">'
+            f'<button class="mini" onclick="copyL(\'{link}\')">📋 Copiar link</button></div>'
+            f'<p class="sub">Comparte este link con los alumnos de {_esc(t["name"])}. Ahí reservan su clase.</p>'
+            f'<div class="als">{arows}</div></div>')
+    if not teachers:
+        blocks = '<div class="card"><div class="empty">Aún no hay profesores. Agrega el primero. 👇</div></div>'
 
     return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width, initial-scale=1">
-<title>Salón — MatchBot</title>
+<meta name=viewport content="width=device-width, initial-scale=1"><title>Clases · Salón — MatchBot</title>
 <style>
 :root{{--green:#2fa84a;--green-d:#1f7a37;--blue:#2a86aa;--ink:#143024;--muted:#6a807c;--line:#e8efec;--danger:#c0392b}}
-*{{box-sizing:border-box}}
-body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef4f1;color:var(--ink);margin:0;padding:0 0 40px;line-height:1.45}}
+*{{box-sizing:border-box}} body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef4f1;color:var(--ink);margin:0;padding:0 0 40px;line-height:1.45}}
 header{{background:linear-gradient(130deg,#2a86aa,#1f6a88);color:#fff;padding:18px 20px;border-bottom:4px solid #c9a23c}}
-header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.92;font-size:14px;text-decoration:none}}
-.wrap{{max-width:700px;margin:0 auto;padding:0 16px}}
-.card{{background:#fff;border-radius:18px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:20px;margin:16px 0}}
-.card h2{{font-size:17px;margin:0 0 4px;color:var(--green-d)}}
-.sub{{font-size:13px;color:var(--muted);margin:0 0 12px}}
-label.fld{{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 5px;text-transform:uppercase;letter-spacing:.3px}}
-input,select{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff}}
-.two{{display:flex;gap:12px}}.two>div{{flex:1}}
-.btn{{display:block;width:100%;background:var(--green);color:#fff;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;margin-top:14px}}
-.btn.blue{{background:var(--blue)}}
-.tr{{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line);flex-wrap:wrap}}
-.tr:first-of-type{{border-top:0}}
-.td{{color:var(--muted);font-size:13px;margin-top:2px}}
-.tnums{{display:flex;gap:14px;text-align:right;font-weight:800}}
-.tnums .lbl2{{display:block;font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase}}
-.deuda{{color:var(--danger)}} .alcorriente{{color:var(--green-d)}}
-.empty{{text-align:center;color:var(--muted);padding:24px}}
+header h1{{margin:0;font-size:20px}} header a{{color:#fff;opacity:.9;font-size:14px;text-decoration:none}}
+.wrap{{max-width:720px;margin:0 auto;padding:0 16px}}
+.card{{background:#fff;border-radius:18px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:18px;margin:16px 0}}
+.ph{{display:flex;justify-content:space-between;align-items:center}} .ph h2{{margin:0;font-size:17px;color:var(--green-d)}}
+.rate{{background:#e7f5ec;color:#1f7a37;font-weight:800;padding:3px 10px;border-radius:8px;font-size:13px}}
+.sub{{font-size:12px;color:var(--muted);margin:8px 0}}
+.linkrow{{display:flex;gap:8px;margin-top:10px}} .linkrow input{{flex:1;font-size:13px;padding:9px;border:1.5px solid var(--line);border-radius:9px;background:#f7faf9}}
+label.fld{{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 5px;text-transform:uppercase}}
+input,select{{width:100%;font-size:16px;padding:11px;border:1.5px solid var(--line);border-radius:10px;background:#fff}}
+.two{{display:flex;gap:10px}}.two>div{{flex:1}}
+.btn{{display:block;width:100%;background:var(--green);color:#fff;border:0;border-radius:12px;padding:13px;font-size:16px;font-weight:800;cursor:pointer;margin-top:14px}}
+.mini{{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:8px 11px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}}
+.al{{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}}
+.td{{color:var(--muted);font-size:12px;margin-top:2px}}
+.anums{{display:flex;gap:10px;align-items:center;font-size:12px;font-weight:700;flex-wrap:wrap}}
+.anums .deuda{{color:var(--danger)}} .anums .ok2{{color:var(--green-d)}}
+.pf{{display:flex;gap:4px}} .pf input{{width:84px;padding:7px}}
+.empty{{text-align:center;color:var(--muted);padding:22px}}
 .aviso{{padding:12px 14px;border-radius:10px;margin:14px 0;font-weight:600}}
 .aviso.ok{{background:#e7f5ec;color:#1f7a37}}.aviso.err{{background:#fdecea;color:#c0392b}}
-details summary{{cursor:pointer;font-weight:800;color:var(--green-d)}}
 </style></head><body>
-<header><div class="wrap"><a href="/panel">← Panel</a><h1>🏫 Salón · maestros</h1></div></header>
+<header><div class="wrap"><a href="/panel">← Panel</a><h1>🏫 Clases · profesores y alumnos</h1></div></header>
 <div class="wrap">
 {aviso}
-
 <div class="card">
-  <h2>🗓️ Reservar Salón (clase)</h2>
-  <p class="sub">Bloquea el Salón para un maestro. Se cobra su tarifa por hora y entra a su cuenta.</p>
-  <form method="post" action="/api/panel/salon/reservar">
-    <label class="fld">Maestro</label>
-    <select name="phone" required>{opts or '<option value="">— agrega un maestro primero —</option>'}</select>
+  <h2 style="margin:0 0 4px;color:var(--green-d)">➕ Agregar profesor</h2>
+  <p class="sub">Das de alta al profe y recibe su link para compartir con sus alumnos.</p>
+  <form method="post" action="/api/panel/salon/maestro">
+    <label class="fld">Nombre del profesor</label><input name="name" placeholder="Prof. Caro García" required>
     <div class="two">
-      <div><label class="fld">Fecha</label><input type="date" name="fecha" value="{today}" required></div>
-      <div><label class="fld">Hora</label><input type="time" name="hora" value="17:00" step="3600" required></div>
+      <div><label class="fld">Teléfono (10 díg.)</label><input name="phone" inputmode="numeric" required></div>
+      <div><label class="fld">Precio por clase (MXN)</label><input type="number" name="rate" step="10" min="0" required></div>
     </div>
-    <label class="fld">Horas</label>
-    <input type="number" name="horas" value="1" step="1" min="1">
-    <button class="btn blue" type="submit">Reservar y cobrar a su cuenta</button>
+    <button class="btn" type="submit">Guardar profesor</button>
   </form>
 </div>
+{blocks}
+</div>
+<script>
+function copyL(u){{navigator.clipboard&&navigator.clipboard.writeText(u);var t=document.createElement('div');
+t.textContent='Link copiado ✓';t.style.cssText='position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#143024;color:#fff;padding:10px 16px;border-radius:10px;font-weight:700;z-index:9';document.body.appendChild(t);setTimeout(function(){{t.remove()}},1800);}}
+</script>
+</body></html>"""
 
+
+# ─── PÁGINA PÚBLICA DEL ALUMNO (/clase/{slug}) ───
+def student_html(slug, msg="", ok=True):
+    prof = teacher_by_slug(slug)
+    if not prof:
+        return "<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;text-align:center;padding:50px'>" \
+               "<h2>Link no válido</h2><p>Pídele a tu profesor el link correcto.</p></body>"
+    from datetime import date as _d
+    today = (datetime.utcnow() + timedelta(hours=OFFSET)).date().isoformat()
+    aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1"><title>Clases con {_esc(prof['name'])}</title>
+<style>
+:root{{--navy:#012f58;--navy-l:#0a4a84;--gold:#c9a23c;--ink:#0f2033;--muted:#64768a;--line:#dde5ef;--ok:#1f8f4e;--danger:#c0392b}}
+*{{box-sizing:border-box}} body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef2f7;color:var(--ink);margin:0;padding:0 0 40px;line-height:1.45}}
+header{{background:linear-gradient(130deg,var(--navy),var(--navy-l));color:#fff;padding:18px;border-bottom:4px solid var(--gold);text-align:center}}
+header h1{{margin:0;font-size:20px}} header p{{margin:3px 0 0;font-size:13px;opacity:.9}}
+.wrap{{max-width:520px;margin:0 auto;padding:0 16px}}
+.tabs{{display:flex;gap:8px;margin:14px 0}} .tab{{flex:1;background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:11px;font-weight:800;text-align:center;cursor:pointer}}
+.tab.on{{background:var(--navy);color:#fff;border-color:var(--navy)}}
+.card{{background:#fff;border-radius:16px;box-shadow:0 8px 24px rgba(1,47,88,.1);padding:18px;margin:12px 0}}
+label{{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:12px 0 5px;text-transform:uppercase}}
+input{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px}}
+.two{{display:flex;gap:10px}}.two>div{{flex:1}}
+.btn{{display:block;width:100%;background:var(--navy);color:#fff;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;margin-top:14px}}
+.sec{{display:none}} .sec.on{{display:block}}
+.cl{{border-left:4px solid var(--navy);background:#f7faff;border-radius:10px;padding:12px;margin:10px 0}}
+.saldo{{font-size:22px;font-weight:800}} .deuda{{color:var(--danger)}} .ok{{color:var(--ok)}}
+.aviso{{padding:12px 14px;border-radius:10px;margin:12px 0;font-weight:600}}
+.aviso.ok{{background:#e7f5ec;color:#1f7a37}}.aviso.err{{background:#fdecea;color:#c0392b}}
+.price{{background:#eef2fb;color:var(--navy);font-weight:800;padding:3px 10px;border-radius:8px}}
+</style></head><body>
+<header><h1>🎾 Clases con {_esc(prof['name'])}</h1><p>Club de Pádel Victoria · reserva tu clase</p></header>
+<div class="wrap">
+{aviso}
+<div class="tabs"><div class="tab on" id="t1" onclick="tab(1)">Reservar clase</div><div class="tab" id="t2" onclick="tab(2)">Mis clases</div></div>
+
+<section class="sec on" id="s1">
 <div class="card">
-  <h2>💵 Registrar pago de maestro</h2>
-  <form method="post" action="/api/panel/salon/pago">
-    <label class="fld">Maestro</label>
-    <select name="phone" required>{opts or '<option value="">—</option>'}</select>
+  <p>Clase de 1 hora con <b>{_esc(prof['name'])}</b> · <span class="price">${float(prof['rate']):.0f}</span></p>
+  <form method="post" action="/clase/{slug}/reservar">
+    <label>Tu nombre</label><input name="name" placeholder="Tu nombre completo" required>
+    <label>Tu teléfono (10 dígitos)</label><input name="phone" inputmode="numeric" maxlength="14" required>
     <div class="two">
-      <div><label class="fld">Monto (MXN)</label><input type="number" name="amount" step="10" min="0" required></div>
-      <div><label class="fld">Nota (opcional)</label><input type="text" name="note" placeholder="Efectivo, transfer…"></div>
+      <div><label>Día</label><input type="date" name="fecha" value="{today}" required></div>
+      <div><label>Hora</label><input type="time" name="hora" value="17:00" step="3600" required></div>
     </div>
-    <button class="btn" type="submit">Registrar pago</button>
+    <button class="btn" type="submit">Reservar mi clase</button>
   </form>
 </div>
+</section>
 
+<section class="sec" id="s2">
 <div class="card">
-  <h2>👩‍🏫 Maestros y sus cuentas</h2>
-  {lista}
-  <details style="margin-top:14px"><summary>➕ Agregar / editar maestro</summary>
-    <form method="post" action="/api/panel/salon/maestro">
-      <label class="fld">Nombre</label><input name="name" placeholder="Prof. Caro" required>
-      <div class="two">
-        <div><label class="fld">Teléfono (10 díg.)</label><input name="phone" inputmode="numeric" required></div>
-        <div><label class="fld">Tarifa por hora (MXN)</label><input type="number" name="rate" step="10" min="0" required></div>
-      </div>
-      <button class="btn" type="submit">Guardar maestro</button>
-    </form>
-  </details>
+  <label>Tu teléfono</label>
+  <input id="myphone" inputmode="numeric" placeholder="10 dígitos">
+  <button class="btn" onclick="mine()">Ver mis clases y saldo</button>
+  <div id="mineBox"></div>
 </div>
-</div></body></html>"""
-
-
-def recent_uses(phone, limit=20) -> list[dict]:
-    p10 = _p10(phone)
-    try:
-        rows = execute("""SELECT start_utc, duration, price FROM bookings_mirror
-                          WHERE court=%s AND phone10=%s AND COALESCE(status,'') NOT ILIKE '%%CANCEL%%'
-                          ORDER BY start_utc DESC LIMIT %s""", [COURT, p10, limit], fetch_all=True) or []
-    except Exception:
-        rows = []
-    out = []
-    for r in rows:
-        loc = r["start_utc"] + timedelta(hours=OFFSET) if r["start_utc"] else None
-        out.append({"local": loc, "horas": (r["duration"] or 60) / 60.0, "cargo": float(r["price"] or 0)})
-    return out
+</section>
+</div>
+<script>
+function tab(n){{document.getElementById('t1').classList.toggle('on',n===1);document.getElementById('t2').classList.toggle('on',n===2);
+document.getElementById('s1').classList.toggle('on',n===1);document.getElementById('s2').classList.toggle('on',n===2);}}
+async function mine(){{
+  var p=document.getElementById('myphone').value.replace(/\\D/g,'');if(p.length<10)return;
+  var box=document.getElementById('mineBox');box.innerHTML='<p>Buscando…</p>';
+  var d=await (await fetch('/clase/{slug}/mis?phone='+p)).json();
+  var h='<div class="cl">Saldo: <span class="saldo '+(d.saldo>0?'deuda':'ok')+'">$'+Math.round(d.saldo)+'</span>'+
+    '<div style="font-size:13px;color:#64768a">'+d.clases+' clases · pagado $'+Math.round(d.pagado)+'</div></div>';
+  (d.lista||[]).forEach(function(c){{h+='<div class="cl"><b>'+c.cuando+'</b> · $'+Math.round(c.charge)+'</div>';}});
+  if(!d.lista||!d.lista.length)h+='<p style="color:#64768a">Aún no tienes clases.</p>';
+  box.innerHTML=h;
+}}
+</script>
+</body></html>"""
