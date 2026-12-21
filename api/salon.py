@@ -324,6 +324,9 @@ input{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);bor
 .aviso{{padding:12px 14px;border-radius:10px;margin:12px 0;font-weight:600}}
 .aviso.ok{{background:#e7f5ec;color:#1f7a37}}.aviso.err{{background:#fdecea;color:#c0392b}}
 .price{{background:#eef2fb;color:var(--navy);font-weight:800;padding:3px 10px;border-radius:8px}}
+.rrow{{display:flex;gap:8px;align-items:center;margin-top:8px}} .rrow input{{flex:1}}
+.rrow .del{{background:#fff;color:var(--danger);border:1.5px solid var(--line);border-radius:9px;width:40px;height:44px;font-size:18px;cursor:pointer;flex:none}}
+.addrow{{display:block;width:100%;background:#eef2fb;color:var(--navy);border:1.5px dashed #b9c9e4;border-radius:11px;padding:11px;font-weight:800;cursor:pointer;margin-top:10px}}
 </style></head><body>
 <header><h1>🎾 Clases con {_esc(prof['name'])}</h1><p>Club de Pádel Victoria · reserva tu clase</p></header>
 <div class="wrap">
@@ -332,15 +335,14 @@ input{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);bor
 
 <section class="sec on" id="s1">
 <div class="card">
-  <p>Clase de 1 hora con <b>{_esc(prof['name'])}</b> · <span class="price">${float(prof['rate']):.0f}</span></p>
-  <form method="post" action="/clase/{slug}/reservar">
-    <label>Tu nombre</label><input name="name" placeholder="Tu nombre completo" required>
-    <label>Tu teléfono (10 dígitos)</label><input name="phone" inputmode="numeric" maxlength="14" required>
-    <div class="two">
-      <div><label>Día</label><input type="date" name="fecha" value="{today}" required></div>
-      <div><label>Hora</label><input type="time" name="hora" value="17:00" step="3600" required></div>
-    </div>
-    <button class="btn" type="submit">Reservar mi clase</button>
+  <p>Clase de 1 hora con <b>{_esc(prof['name'])}</b> · <span class="price">${float(prof['rate']):.0f}</span> c/u</p>
+  <form method="post" action="/clase/{slug}/reservar" id="rf" onsubmit="remember()">
+    <label>Tu nombre</label><input id="f_name" name="name" placeholder="Tu nombre completo" required>
+    <label>Tu teléfono (10 dígitos)</label><input id="f_phone" name="phone" inputmode="numeric" maxlength="14" required>
+    <label>Clases que quieres reservar</label>
+    <div id="rows"></div>
+    <button type="button" class="addrow" onclick="addRow()">➕ Agregar otra clase</button>
+    <button class="btn" type="submit">Reservar</button>
   </form>
 </div>
 </section>
@@ -355,8 +357,26 @@ input{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);bor
 </section>
 </div>
 <script>
+var TODAY='{today}';
 function tab(n){{document.getElementById('t1').classList.toggle('on',n===1);document.getElementById('t2').classList.toggle('on',n===2);
 document.getElementById('s1').classList.toggle('on',n===1);document.getElementById('s2').classList.toggle('on',n===2);}}
+function addRow(fecha,hora){{
+  var d=document.createElement('div');d.className='rrow';
+  d.innerHTML='<input type="date" name="fecha" value="'+(fecha||TODAY)+'" required>'+
+    '<input type="time" name="hora" value="'+(hora||'17:00')+'" step="3600" required>'+
+    '<button type="button" class="del" onclick="this.parentNode.remove()">×</button>';
+  document.getElementById('rows').appendChild(d);
+}}
+function remember(){{
+  try{{localStorage.setItem('cpv_al_name',document.getElementById('f_name').value);
+  localStorage.setItem('cpv_al_phone',document.getElementById('f_phone').value);}}catch(e){{}}
+}}
+(function(){{
+  try{{var n=localStorage.getItem('cpv_al_name'),p=localStorage.getItem('cpv_al_phone');
+  if(n)document.getElementById('f_name').value=n;
+  if(p){{document.getElementById('f_phone').value=p;document.getElementById('myphone').value=p;}}}}catch(e){{}}
+  addRow();  // primera fila
+}})();
 async function mine(){{
   var p=document.getElementById('myphone').value.replace(/\\D/g,'');if(p.length<10)return;
   var box=document.getElementById('mineBox');box.innerHTML='<p>Buscando…</p>';

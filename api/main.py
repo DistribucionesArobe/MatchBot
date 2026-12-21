@@ -2288,12 +2288,28 @@ async def clase_reservar(slug: str, request: Request):
     from api import salon
     from fastapi.responses import RedirectResponse
     f = await request.form()
-    start = f"{f.get('fecha','')}T{(f.get('hora','') or '')[:5]}:00"
-    res = salon.book_class(slug, f.get("name", ""), f.get("phone", ""), start, hours=1)
-    if res.get("ok"):
-        return RedirectResponse(f"/clase/{slug}?ok=1&msg=¡Clase reservada! Cargo ${res.get('charge',0):.0f}",
-                                status_code=302)
-    return RedirectResponse(f"/clase/{slug}?ok=0&msg={res.get('error','Error')}", status_code=302)
+    name = f.get("name", "")
+    phone = f.get("phone", "")
+    fechas = f.getlist("fecha")
+    horas = f.getlist("hora")
+    ok_n, total_charge, errs = 0, 0.0, []
+    for i, fe in enumerate(fechas):
+        ho = (horas[i] if i < len(horas) else "")[:5]
+        if not (fe and ho):
+            continue
+        res = salon.book_class(slug, name, phone, f"{fe}T{ho}:00", hours=1)
+        if res.get("ok"):
+            ok_n += 1
+            total_charge += res.get("charge", 0)
+        else:
+            errs.append(res.get("error", ""))
+    if ok_n:
+        m = f"¡{ok_n} clase(s) reservada(s)! Cargo total ${total_charge:.0f}"
+        if errs:
+            m += f" ({len(errs)} no se pudo: {errs[0]})"
+        return RedirectResponse(f"/clase/{slug}?ok=1&msg={m}", status_code=302)
+    return RedirectResponse(f"/clase/{slug}?ok=0&msg={(errs[0] if errs else 'No se pudo reservar')}",
+                            status_code=302)
 
 
 @app.get("/clase/{slug}/mis")
