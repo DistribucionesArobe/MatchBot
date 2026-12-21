@@ -383,7 +383,67 @@ function bteam(m,slot,ri,mi){
   return '<div class="bteam'+(isW?' w':'')+'"><span>'+esc(name)+'</span>'+inp+'</div>';
 }
 
-// ---------- EXPORT / IMPORT ----------
+// ---------- EXPORTAR PARA LA HOJA (formato CPV) ----------
+var SHEET_COLS=['Fecha','Hora','Cancha','Categoría','Jornada','Pareja 1','Pareja 2','Set 1','Set 2','Set 3','Torneo'];
+function circleRounds(teams){
+  var t=teams.slice();if(t.length%2)t.push('BYE');
+  var n=t.length,rounds=[];
+  for(var r=0;r<n-1;r++){
+    var rd=[];
+    for(var i=0;i<n/2;i++){var a=t[i],b=t[n-1-i];if(a!=='BYE'&&b!=='BYE')rd.push([a,b]);}
+    rounds.push(rd);
+    t.splice(1,0,t.pop()); // rota
+  }
+  return rounds;
+}
+function sheetRows(){
+  var t=CUR,rows=[];
+  // grupos / liga → round-robin por jornada
+  (t.groups||[]).forEach(function(g,gi){
+    var cat=t.categoria||(t.format==='liga'?'Liga':'Grupo '+String.fromCharCode(65+gi));
+    circleRounds(g).forEach(function(rd,ri){
+      rd.forEach(function(p){
+        rows.push(['','','',cat,(ri+1),p[0],p[1],'','','',t.name]);
+      });
+    });
+  });
+  // bracket → eliminación
+  (t.bracket||[]).forEach(function(round,ri){
+    round.forEach(function(m){
+      if(m.a&&m.b){
+        var jr=roundName(ri,t.bracket.length);
+        rows.push(['','',''
+          ,(t.categoria?t.categoria+' ':'')+'Eliminación',jr,m.a,m.b,'','','',t.name]);
+      }
+    });
+  });
+  return rows;
+}
+function copySheet(){
+  var rows=sheetRows();
+  if(!rows.length){toast('No hay partidos para exportar',1);return}
+  // TSV con encabezado para pegar directo en la hoja
+  var tsv=[SHEET_COLS.join('\t')].concat(rows.map(function(r){return r.join('\t')})).join('\n');
+  var done=function(){toast('✅ '+rows.length+' partidos copiados — pégalos en tu hoja')};
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(tsv).then(done,function(){fallbackCopy(tsv,done)});
+  } else fallbackCopy(tsv,done);
+}
+function fallbackCopy(txt,cb){
+  var ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();
+  try{document.execCommand('copy');cb()}catch(e){toast('Copia manual: descarga el CSV',1)}ta.remove();
+}
+function downloadCSV(){
+  var rows=sheetRows();
+  if(!rows.length){toast('No hay partidos para exportar',1);return}
+  function cell(v){v=(''+v);return /[",\n]/.test(v)?('"'+v.replace(/"/g,'""')+'"'):v}
+  var csv=[SHEET_COLS.map(cell).join(',')].concat(rows.map(function(r){return r.map(cell).join(',')})).join('\n');
+  var blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'});
+  var a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=(CUR.name||'torneo').replace(/[^\w]+/g,'-')+'.csv';a.click();
+}
+
+// ---------- EXPORT / IMPORT (respaldo) ----------
 function exportData(){
   var blob=new Blob([JSON.stringify(DB,null,2)],{type:'application/json'});
   var a=document.createElement('a');a.href=URL.createObjectURL(blob);
