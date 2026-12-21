@@ -25,7 +25,7 @@ OFFSET = int(os.getenv("CLUB_UTC_OFFSET", "-6"))
 DUR_DEFAULT = 90   # minutos por slot (pádel)
 STEP = 30          # cada media hora
 # Duración por deporte (minutos)
-SPORT_DUR = {"FOOTBALL7": 60, "FUTSAL": 60, "FOOTBALL_OTHERS": 60}
+SPORT_DUR = {"FOOTBALL7": 60, "FUTSAL": 60, "FOOTBALL_OTHERS": 60, "SALON": 60}
 
 
 def sport_duration(sport: str) -> int:
@@ -40,9 +40,10 @@ DEFAULT_COURTS = [
     ("Cancha Techada 5 - Hospital Providencial", "PADEL"),
     ("Cancha Techada 6 - MG Motor", "PADEL"),
     ("Futbol 1", "FOOTBALL7"),
+    ("Salón", "SALON"),
 ]
 
-SPORT_LABELS = {"PADEL": "Pádel", "FOOTBALL7": "Fútbol 7", "FUTSAL": "Futsal"}
+SPORT_LABELS = {"PADEL": "Pádel", "FOOTBALL7": "Fútbol 7", "FUTSAL": "Futsal", "SALON": "Salón"}
 
 
 def courts() -> list[dict]:

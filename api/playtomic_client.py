@@ -632,6 +632,13 @@ class PlaytomicClient:
         if not la.is_slot_free(court, start_time, duration):
             return {"error": "slot_locked"}
         try:
+            # Salón reservado por un maestro → cobra SU tarifa por hora
+            if court == "Salón" and phone:
+                from api import salon
+                t = salon.teacher_by_phone(phone)
+                if t:
+                    price = float(t["rate"]) * (duration / 60.0)
+                    source = "salon"
             if not price or float(price) <= 0:
                 local_dt = datetime.fromisoformat(start_time[:19]) + timedelta(hours=CLUB_UTC_OFFSET)
                 price = pricing.price_for(court, local_dt, duration)

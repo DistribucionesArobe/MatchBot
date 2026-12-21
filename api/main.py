@@ -115,7 +115,9 @@ async def startup():
         holidays.ensure_table()
         from api import pricing
         pricing.ensure_table()
-        logger.info("📅💲 Holidays + pricing tables ready")
+        from api import salon
+        salon.ensure_tables()
+        logger.info("📅💲🏫 Holidays + pricing + salón tables ready")
     except Exception as e:
         logger.warning(f"Loyalty tables init failed: {e}")
     asyncio.create_task(_loyalty_loop())
@@ -2233,6 +2235,69 @@ async def panel_monederos_page(request: Request):
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
     return HTMLResponse(wallet.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.get("/panel/salon", response_class=HTMLResponse)
+async def panel_salon_page(request: Request):
+    from api import auth, salon
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    return HTMLResponse(salon.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.post("/api/panel/salon/maestro")
+async def panel_salon_maestro(request: Request):
+    from api import auth, salon
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    res = salon.add_teacher(f.get("name", ""), f.get("phone", ""), f.get("rate", 0))
+    m = "Maestro guardado" if res.get("ok") else res.get("error", "Error")
+    return RedirectResponse(f"/panel/salon?ok={1 if res.get('ok') else 0}&msg={m}", status_code=302)
+
+
+@app.post("/api/panel/salon/reservar")
+async def panel_salon_reservar(request: Request):
+    from api import auth, salon
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    start = f"{f.get('fecha','')}T{(f.get('hora','') or '')[:5]}:00"
+    try:
+        horas = float(f.get("horas") or 1)
+    except ValueError:
+        horas = 1
+    tname = ""
+    t = salon.teacher_by_phone(f.get("phone", ""))
+    if t:
+        tname = f"{t['name']} (clase)"
+    res = salon.book(f.get("phone", ""), tname or "Salón", start, hours=horas,
+                     created_by=(user.get("name") or user.get("sub") or "panel"))
+    if res.get("ok"):
+        return RedirectResponse(f"/panel/salon?ok=1&msg=Reserva de Salón · cargo ${res.get('price',0):.0f}",
+                                status_code=302)
+    return RedirectResponse(f"/panel/salon?ok=0&msg={res.get('error','Error')}", status_code=302)
+
+
+@app.post("/api/panel/salon/pago")
+async def panel_salon_pago(request: Request):
+    from api import auth, salon
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    res = salon.add_payment(f.get("phone", ""), f.get("amount", 0), f.get("note", ""),
+                            created_by=(user.get("name") or user.get("sub") or "panel"))
+    m = "Pago registrado" if res.get("ok") else res.get("error", "Error")
+    return RedirectResponse(f"/panel/salon?ok={1 if res.get('ok') else 0}&msg={m}", status_code=302)
 
 
 @app.get("/panel/usuarios", response_class=HTMLResponse)
