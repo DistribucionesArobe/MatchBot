@@ -94,6 +94,8 @@ td.n{text-align:center;font-weight:700}
       <h2>➕ Nuevo torneo</h2>
       <label>Nombre del torneo</label>
       <input id="c-name" placeholder="Ej. Torneo Aniversario CPV">
+      <label>Categoría (para la hoja: Primera, Segunda, Cuarta…)</label>
+      <input id="c-cat" placeholder="Ej. Cuarta">
       <div class="row">
         <div>
           <label>Formato</label>
@@ -129,7 +131,9 @@ Luis / Mario
   <section id="view-detail" class="hide">
     <div class="card noprint" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
       <button class="btn ghost sm" onclick="showList()">← Torneos</button>
-      <div style="display:flex;gap:8px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn sm gold" onclick="copySheet()">📋 Copiar para la hoja</button>
+        <button class="btn sm ghost" onclick="downloadCSV()">⬇️ Excel/CSV</button>
         <button class="btn sm ghost" onclick="window.print()">🖨️ Imprimir</button>
         <button class="btn sm danger" onclick="delTournament()">🗑️ Borrar</button>
       </div>
@@ -189,10 +193,11 @@ function onFormat(){var f=document.getElementById('c-format').value;
 // ---------- CREAR ----------
 function createTournament(){
   var name=document.getElementById('c-name').value.trim()||'Torneo CPV';
+  var cat=document.getElementById('c-cat').value.trim();
   var format=document.getElementById('c-format').value;
   var parts=document.getElementById('c-parts').value.split('\n').map(function(s){return s.trim()}).filter(Boolean);
   if(parts.length<2){toast('Pon al menos 2 parejas',1);return}
-  var t={id:uid(),name:name,format:format,participants:parts,createdAt:Date.now(),
+  var t={id:uid(),name:name,categoria:cat,format:format,participants:parts,createdAt:Date.now(),
          groups:[],groupMatches:{},bracket:[],champion:null};
   if(format==='grupos'){
     var gsize=parseInt(document.getElementById('c-gsize').value);
