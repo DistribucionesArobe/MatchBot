@@ -121,8 +121,21 @@ async def startup():
     asyncio.create_task(_loyalty_loop())
     asyncio.create_task(_birthday_loop())
     asyncio.create_task(_mirror_loop())
+    asyncio.create_task(_torneos_loop())
 
     logger.info("🎾 MatchBot started — matchbot.live")
+
+
+async def _torneos_loop():
+    """Cada 15 min: lee la hoja de torneos y bloquea esas canchas en el espejo."""
+    await asyncio.sleep(25)
+    while True:
+        try:
+            from api import torneos_sync
+            await torneos_sync.sync()
+        except Exception as e:
+            logger.warning(f"torneos loop error: {e}")
+        await asyncio.sleep(900)
 
 
 # ─────────────────────────────────────────────────────
@@ -2401,6 +2414,23 @@ async def mirror_status():
                 "ultima_reserva": str(pt.get("ultimo") or ""),
                 "ultima_sincronizacion": str(pt.get("ultima_sync") or ""),
             }}
+
+
+@app.get("/api/torneos/sheet-status")
+async def torneos_sheet_status():
+    """Estado de la sincronización de la hoja de torneos."""
+    from api import torneos_sync
+    return torneos_sync.status()
+
+
+@app.post("/api/torneos/sync-sheet")
+async def torneos_sync_now(request: Request):
+    """Forzar la lectura de la hoja de torneos (X-Voice-Key o superadmin)."""
+    from api import auth, voice, torneos_sync
+    user = auth.current_user(request)
+    if not (user and user.get("role") == "superadmin") and not voice._auth_ok(request):
+        raise HTTPException(403, "No autorizado")
+    return await torneos_sync.sync()
 
 
 @app.post("/api/mirror/sync")

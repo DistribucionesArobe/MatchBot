@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Torneos · Club de Pádel Victoria</title>
+<style>
+:root{
+  --navy:#012f58; --navy-d:#011f3b; --navy-l:#0a4a84;
+  --gold:#c9a23c; --ink:#0f2033; --muted:#64768a;
+  --bg:#eef2f7; --card:#fff; --line:#dde5ef; --ok:#1f8f4e; --danger:#c0392b;
+  --shadow:0 8px 28px rgba(1,47,88,.10);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  background:var(--bg);color:var(--ink);line-height:1.45}
+header{background:linear-gradient(130deg,var(--navy) 0%,var(--navy-l) 100%);color:#fff;
+  padding:16px 18px;display:flex;align-items:center;gap:12px;border-bottom:4px solid var(--gold)}
+header img{width:46px;height:46px;object-fit:contain;background:#fff;border-radius:10px;padding:3px}
+header h1{margin:0;font-size:18px;font-weight:800}
+header p{margin:2px 0 0;font-size:12px;opacity:.85}
+.wrap{max-width:900px;margin:0 auto;padding:16px}
+.card{background:var(--card);border-radius:16px;box-shadow:var(--shadow);padding:18px;margin:14px 0}
+h2{font-size:17px;margin:0 0 12px;color:var(--navy)}
+h3{font-size:15px;margin:18px 0 8px;color:var(--navy)}
+label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:12px 0 5px;text-transform:uppercase;letter-spacing:.3px}
+input,select,textarea{width:100%;font-size:16px;padding:11px;border:1.5px solid var(--line);border-radius:10px;font-family:inherit;background:#fff}
+textarea{min-height:140px;font-family:ui-monospace,Menlo,monospace;font-size:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>div{flex:1;min-width:120px}
+.btn{display:inline-block;background:var(--navy);color:#fff;border:0;border-radius:12px;
+  padding:13px 18px;font-size:15px;font-weight:800;cursor:pointer;transition:.15s}
+.btn:active{transform:scale(.98)} .btn.block{display:block;width:100%}
+.btn.ghost{background:#fff;color:var(--navy);border:1.5px solid var(--navy)}
+.btn.gold{background:var(--gold);color:#3a2d08}
+.btn.sm{padding:7px 11px;font-size:13px;border-radius:9px}
+.btn.danger{background:#fff;color:var(--danger);border:1.5px solid var(--danger)}
+.muted{color:var(--muted);font-size:13px}
+.pill{display:inline-block;font-size:11px;font-weight:800;padding:2px 9px;border-radius:7px;background:#e7eefb;color:var(--navy)}
+.tlist a{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:13px 0;border-top:1px solid var(--line);text-decoration:none;color:var(--ink)}
+.tlist a:first-child{border-top:0}
+.tlist b{font-size:16px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.group{border:1px solid var(--line);border-radius:12px;padding:12px;background:#fafcff}
+.group h4{margin:0 0 8px;font-size:14px;color:var(--navy)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 6px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:700;font-size:11px;text-transform:uppercase}
+td.n{text-align:center;font-weight:700}
+.match{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.match .vs{flex:1}
+.match input{width:46px;text-align:center;padding:7px 4px;font-weight:700}
+.match .who{font-weight:600}
+.win{color:var(--ok);font-weight:800}
+.bracket{display:flex;gap:26px;overflow-x:auto;padding:8px 2px 14px}
+.round{display:flex;flex-direction:column;justify-content:space-around;gap:16px;min-width:200px}
+.round .rh{font-size:11px;font-weight:800;color:var(--muted);text-transform:uppercase;text-align:center;margin-bottom:4px}
+.bmatch{background:#fafcff;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.bteam{display:flex;justify-content:space-between;gap:8px;padding:4px 2px;font-size:13px}
+.bteam.w{font-weight:800;color:var(--navy)}
+.bteam input{width:40px;text-align:center;padding:4px}
+.bye{color:var(--muted);font-style:italic}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(120px);
+  background:var(--navy);color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;
+  transition:.35s;box-shadow:var(--shadow);z-index:90;max-width:90%;text-align:center}
+.toast.on{transform:translateX(-50%) translateY(0)}
+.foot{text-align:center;color:var(--muted);font-size:12px;margin:24px 0}
+.hide{display:none}
+.champ{background:linear-gradient(130deg,var(--gold),#e7cf87);color:#3a2d08;border-radius:12px;
+  padding:14px;text-align:center;font-weight:800;font-size:16px;margin-top:10px}
+@media print{header,.noprint{display:none}.card{box-shadow:none;border:1px solid #ccc}}
+</style>
+</head>
+<body>
+<header>
+  <img src="https://somoscpv.com/fotos/logos/cpv-escudo.png" alt="CPV"
+       onerror="this.style.display='none'">
+  <div><h1>Torneos · Club de Pádel Victoria</h1><p>Herramienta del gerente — sorteo, grupos y brackets</p></div>
+</header>
+
+<div class="wrap">
+  <!-- LISTA -->
+  <section id="view-list">
+    <div class="card">
+      <h2>🏆 Torneos</h2>
+      <div class="tlist" id="tlist"></div>
+      <button class="btn block gold" style="margin-top:14px" onclick="showCreate()">➕ Crear nuevo torneo</button>
+    </div>
+    <p class="muted" style="text-align:center">Los torneos se guardan en este navegador/dispositivo. Usa "Exportar" para respaldarlos.</p>
+  </section>
+
+  <!-- CREAR -->
+  <section id="view-create" class="hide">
+    <div class="card">
+      <h2>➕ Nuevo torneo</h2>
+      <label>Nombre del torneo</label>
+      <input id="c-name" placeholder="Ej. Torneo Aniversario CPV">
+      <div class="row">
+        <div>
+          <label>Formato</label>
+          <select id="c-format" onchange="onFormat()">
+            <option value="grupos">Grupos + eliminación</option>
+            <option value="elim">Eliminación directa</option>
+            <option value="liga">Liga (todos contra todos)</option>
+          </select>
+        </div>
+        <div id="c-gsize-wrap">
+          <label>Parejas por grupo</label>
+          <select id="c-gsize"><option>3</option><option selected>4</option><option>5</option></select>
+        </div>
+        <div id="c-adv-wrap">
+          <label>Avanzan por grupo</label>
+          <select id="c-adv"><option>1</option><option selected>2</option></select>
+        </div>
+      </div>
+      <label>Parejas / jugadores (uno por línea — pégalos desde Excel)</label>
+      <textarea id="c-parts" placeholder="Juan / Pedro
+Ana / Sofía
+Luis / Mario
+..."></textarea>
+      <p class="muted">Tip: en pádel pon la pareja en un renglón, ej. <b>Juan / Pedro</b>. Mínimo 2.</p>
+      <div class="row" style="margin-top:10px">
+        <button class="btn block" onclick="createTournament()">Crear y sortear</button>
+        <button class="btn ghost" style="flex:0 0 auto" onclick="showList()">Cancelar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- DETALLE -->
+  <section id="view-detail" class="hide">
+    <div class="card noprint" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <button class="btn ghost sm" onclick="showList()">← Torneos</button>
+      <div style="display:flex;gap:8px">
+        <button class="btn sm ghost" onclick="window.print()">🖨️ Imprimir</button>
+        <button class="btn sm danger" onclick="delTournament()">🗑️ Borrar</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2 id="d-name"></h2>
+      <div id="d-meta" class="muted"></div>
+    </div>
+    <div id="d-groups"></div>
+    <div id="d-bracket"></div>
+  </section>
+
+  <div class="card noprint">
+    <div class="row">
+      <button class="btn ghost sm" onclick="exportData()">⬇️ Exportar respaldo</button>
+      <label class="btn ghost sm" style="text-align:center;cursor:pointer">⬆️ Importar respaldo
+        <input type="file" accept="application/json" onchange="importData(event)" style="display:none">
+      </label>
+    </div>
+  </div>
+  <div class="foot">Club de Pádel Victoria · herramienta de torneos</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+var KEY='cpv_torneos_v1';
+var DB=load(); var CUR=null;
+
+function load(){try{return JSON.parse(localStorage.getItem(KEY))||[]}catch(e){return[]}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){toast('No se pudo guardar',1)}}
+function toast(m,bad){var t=document.getElementById('toast');t.textContent=m;t.className='toast on'+(bad?' bad':'');
+  setTimeout(function(){t.className='toast'},2600)}
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
+function esc(s){return(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function show(id){['list','create','detail'].forEach(function(v){
+  document.getElementById('view-'+v).classList.toggle('hide',v!==id)});window.scrollTo(0,0)}
+function shuffle(a){a=a.slice();for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t}return a}
+
+// ---------- LISTA ----------
+function showList(){CUR=null;renderList();show('list')}
+function renderList(){
+  var el=document.getElementById('tlist');
+  if(!DB.length){el.innerHTML='<p class="muted">Aún no hay torneos. Crea el primero. 👇</p>';return}
+  el.innerHTML=DB.map(function(t){
+    var fmt={grupos:'Grupos + eliminación',elim:'Eliminación',liga:'Liga'}[t.format];
+    return '<a href="#" onclick="openT(\''+t.id+'\');return false"><div><b>'+esc(t.name)+'</b>'+
+      '<div class="muted">'+fmt+' · '+t.participants.length+' parejas</div></div>'+
+      '<span class="pill">'+(t.champion?('🏆 '+esc(t.champion)):'En curso')+'</span></a>';
+  }).join('');
+}
+function showCreate(){document.getElementById('c-name').value='';document.getElementById('c-parts').value='';onFormat();show('create')}
+function onFormat(){var f=document.getElementById('c-format').value;
+  document.getElementById('c-gsize-wrap').style.display=f==='grupos'?'block':'none';
+  document.getElementById('c-adv-wrap').style.display=f==='grupos'?'block':'none';}
+
+// ---------- CREAR ----------
+function createTournament(){
+  var name=document.getElementById('c-name').value.trim()||'Torneo CPV';
+  var format=document.getElementById('c-format').value;
+  var parts=document.getElementById('c-parts').value.split('\n').map(function(s){return s.trim()}).filter(Boolean);
+  if(parts.length<2){toast('Pon al menos 2 parejas',1);return}
+  var t={id:uid(),name:name,format:format,participants:parts,createdAt:Date.now(),
+         groups:[],groupMatches:{},bracket:[],champion:null};
+  if(format==='grupos'){
+    var gsize=parseInt(document.getElementById('c-gsize').value);
+    t.advance=parseInt(document.getElementById('c-adv').value);
+    buildGroups(t,gsize);
+  } else if(format==='liga'){
+    t.groups=[shuffle(parts)];
+    t.groupMatches['0']=roundRobin(t.groups[0]);
+  } else { // elim
+    buildBracketFromList(t,shuffle(parts));
+  }
+  DB.unshift(t);save();openT(t.id);
+  toast('Torneo creado y sorteado');
+}
+
+function buildGroups(t,gsize){
+  var p=shuffle(t.participants);
+  var nG=Math.max(1,Math.round(p.length/gsize));
+  var groups=[];for(var i=0;i<nG;i++)groups.push([]);
+  p.forEach(function(x,i){groups[i%nG].push(x)});   // reparto serpenteado simple
+  t.groups=groups;
+  t.groupMatches={};
+  groups.forEach(function(g,i){t.groupMatches[i]=roundRobin(g)});
+}
+function roundRobin(teams){
+  var m=[];for(var i=0;i<teams.length;i++)for(var j=i+1;j<teams.length;j++)
+    m.push({a:teams[i],b:teams[j],sa:'',sb:''});
+  return m;
+}
+
+// ---------- DETALLE ----------
+function openT(id){CUR=DB.find(function(t){return t.id===id});if(!CUR)return;renderDetail();show('detail')}
+function delTournament(){if(!confirm('¿Borrar este torneo?'))return;
+  DB=DB.filter(function(t){return t!==CUR});save();showList();toast('Torneo borrado')}
+
+function renderDetail(){
+  var t=CUR;
+  document.getElementById('d-name').textContent=t.name;
+  var fmt={grupos:'Grupos + eliminación',elim:'Eliminación directa',liga:'Liga'}[t.format];
+  document.getElementById('d-meta').innerHTML=fmt+' · '+t.participants.length+' parejas'+
+    (t.champion?(' · 🏆 Campeón: <b>'+esc(t.champion)+'</b>'):'');
+  renderGroups();renderBracket();
+}
+
+function teamStats(matches,team){
+  var w=0,l=0,gf=0,ga=0,pj=0;
+  matches.forEach(function(m){
+    if(m.sa===''||m.sb==='')return;
+    var sa=+m.sa,sb=+m.sb;
+    if(m.a===team||m.b===team){
+      pj++;var mine=m.a===team?sa:sb,opp=m.a===team?sb:sa;
+      gf+=mine;ga+=opp;if(mine>opp)w++;else l++;
+    }
+  });
+  return {w:w,l:l,pj:pj,dif:gf-ga,gf:gf,pts:w*2};
+}
+function standings(group,matches){
+  return group.map(function(tm){return Object.assign({team:tm},teamStats(matches,tm))})
+    .sort(function(a,b){return b.pts-a.pts||b.dif-a.dif||b.gf-a.gf});
+}
+
+function renderGroups(){
+  var t=CUR,box=document.getElementById('d-groups');
+  if(t.format==='elim'){box.innerHTML='';return}
+  var title=t.format==='liga'?'Liga':'Grupos';
+  var html='<div class="card"><h2>📋 '+title+'</h2><div class="grid2">';
+  t.groups.forEach(function(g,gi){
+    var st=standings(g,t.groupMatches[gi]);
+    html+='<div class="group"><h4>'+(t.format==='liga'?'Tabla general':'Grupo '+String.fromCharCode(65+gi))+'</h4>';
+    html+='<table><tr><th>Pareja</th><th>PJ</th><th>G</th><th>P</th><th>Dif</th><th>Pts</th></tr>';
+    st.forEach(function(r,i){
+      var adv=(t.format==='grupos'&&i<(t.advance||2))?' style="background:#eef7f0"':'';
+      html+='<tr'+adv+'><td>'+esc(r.team)+'</td><td class="n">'+r.pj+'</td><td class="n">'+r.w+'</td>'+
+        '<td class="n">'+r.l+'</td><td class="n">'+(r.dif>0?'+':'')+r.dif+'</td><td class="n">'+r.pts+'</td></tr>';
+    });
+    html+='</table>';
+    // partidos
+    html+='<h4 style="margin-top:10px">Partidos</h4>';
+    t.groupMatches[gi].forEach(function(m,mi){
+      var wa=(m.sa!==''&&m.sb!==''&&+m.sa>+m.sb),wb=(m.sa!==''&&m.sb!==''&&+m.sb>+m.sa);
+      html+='<div class="match"><span class="vs"><span class="who'+(wa?' win':'')+'">'+esc(m.a)+'</span></span>'+
+        '<input type="number" min="0" value="'+m.sa+'" onchange="setGScore('+gi+','+mi+',\'sa\',this.value)">'+
+        '<span class="muted">-</span>'+
+        '<input type="number" min="0" value="'+m.sb+'" onchange="setGScore('+gi+','+mi+',\'sb\',this.value)">'+
+        '<span class="vs" style="text-align:right"><span class="who'+(wb?' win':'')+'">'+esc(m.b)+'</span></span></div>';
+    });
+    html+='</div>';
+  });
+  html+='</div>';
+  if(t.format==='grupos'){
+    var done=allGroupsDone(t);
+    html+='<div style="margin-top:12px" class="noprint">';
+    if(!t.bracket.length)
+      html+='<button class="btn gold block" onclick="genBracket()">⚡ Generar bracket con los clasificados'+(done?'':' (aún faltan partidos)')+'</button>';
+    else
+      html+='<button class="btn ghost block" onclick="genBracket()">🔄 Regenerar bracket</button>';
+    html+='</div>';
+  }
+  html+='</div>';
+  box.innerHTML=html;
+}
+function setGScore(gi,mi,f,v){CUR.groupMatches[gi][mi][f]=v;save();renderDetail()}
+function allGroupsDone(t){return t.groups.every(function(g,gi){
+  return t.groupMatches[gi].every(function(m){return m.sa!==''&&m.sb!==''})})}
+
+// ---------- BRACKET ----------
+function nextPow2(n){var p=1;while(p<n)p*=2;return p}
+function buildBracketFromList(t,teams){
+  var seeds=teams.slice();var size=nextPow2(seeds.length);
+  while(seeds.length<size)seeds.push(null); // byes
+  // emparejado 1 vs último
+  var pairs=[];for(var i=0;i<size/2;i++)pairs.push([seeds[i],seeds[size-1-i]]);
+  var r0=pairs.map(function(p){return {a:p[0],b:p[1],sa:'',sb:'',w:autowin(p[0],p[1])}});
+  t.bracket=[r0];
+  buildEmptyRounds(t);
+  propagate(t);
+}
+function autowin(a,b){if(a&&!b)return a;if(b&&!a)return b;return null}
+function buildEmptyRounds(t){
+  while(t.bracket[t.bracket.length-1].length>1){
+    var prev=t.bracket[t.bracket.length-1];var nr=[];
+    for(var i=0;i<prev.length;i+=2)nr.push({a:null,b:null,sa:'',sb:'',w:null});
+    t.bracket.push(nr);
+  }
+}
+function genBracket(){
+  var t=CUR;var qualified=[];
+  t.groups.forEach(function(g,gi){
+    var st=standings(g,t.groupMatches[gi]);
+    for(var i=0;i<(t.advance||2)&&i<st.length;i++)qualified.push(st[i].team);
+  });
+  if(qualified.length<2){toast('Faltan clasificados',1);return}
+  buildBracketFromList(t,qualified);  // ya vienen ordenados por posición
+  save();renderDetail();toast('Bracket generado');
+}
+function propagate(t){
+  for(var r=0;r<t.bracket.length-1;r++){
+    t.bracket[r].forEach(function(m,i){
+      var nr=t.bracket[r+1],ni=Math.floor(i/2),slot=(i%2===0)?'a':'b';
+      nr[ni][slot]=m.w||null;
+      // auto-bye en la siguiente
+    });
+    t.bracket[r+1].forEach(function(m){if(m.w==null)m.w=autowin(m.a,m.b)});
+  }
+  var last=t.bracket[t.bracket.length-1][0];
+  t.champion=last&&last.w?last.w:null;
+}
+function setBScore(r,i,f,v){
+  var m=CUR.bracket[r][i];m[f]=v;
+  if(m.sa!==''&&m.sb!==''){m.w=(+m.sa>+m.sb)?m.a:(+m.sb>+m.sa)?m.b:null;}
+  else m.w=autowin(m.a,m.b);
+  propagate(CUR);save();renderDetail();
+}
+function roundName(idx,total){
+  var fromEnd=total-1-idx;
+  if(fromEnd===0)return 'Final';if(fromEnd===1)return 'Semifinal';
+  if(fromEnd===2)return 'Cuartos';if(fromEnd===3)return 'Octavos';if(fromEnd===4)return '16avos';
+  return 'Ronda '+(idx+1);
+}
+function renderBracket(){
+  var t=CUR,box=document.getElementById('d-bracket');
+  if(!t.bracket.length){box.innerHTML='';return}
+  var html='<div class="card"><h2>🥇 Eliminación</h2><div class="bracket">';
+  t.bracket.forEach(function(round,ri){
+    html+='<div class="round"><div class="rh">'+roundName(ri,t.bracket.length)+'</div>';
+    round.forEach(function(m,mi){
+      html+='<div class="bmatch">'+bteam(m,'a',ri,mi)+bteam(m,'b',ri,mi)+'</div>';
+    });
+    html+='</div>';
+  });
+  html+='</div>';
+  if(t.champion)html+='<div class="champ">🏆 Campeón: '+esc(t.champion)+'</div>';
+  html+='</div>';
+  box.innerHTML=html;
+}
+function bteam(m,slot,ri,mi){
+  var name=m[slot];var other=slot==='a'?m.b:m.a;
+  var isW=m.w&&m.w===name;
+  if(!name)return '<div class="bteam bye">—</div>';
+  var canScore=name&&other; // ambos presentes
+  var val=slot==='a'?m.sa:m.sb;
+  var inp=canScore?('<input type="number" min="0" value="'+val+'" onchange="setBScore('+ri+','+mi+',\''+(slot==='a'?'sa':'sb')+'\',this.value)">'):'';
+  return '<div class="bteam'+(isW?' w':'')+'"><span>'+esc(name)+'</span>'+inp+'</div>';
+}
+
+// ---------- EXPORT / IMPORT ----------
+function exportData(){
+  var blob=new Blob([JSON.stringify(DB,null,2)],{type:'application/json'});
+  var a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download='torneos-cpv-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+}
+function importData(ev){
+  var f=ev.target.files[0];if(!f)return;var r=new FileReader();
+  r.onload=function(){try{var d=JSON.parse(r.result);if(Array.isArray(d)){DB=d;save();renderList();toast('Respaldo importado')}}catch(e){toast('Archivo inválido',1)}};
+  r.readAsText(f);
+}
+
+renderList();
+</script>
+</body>
+</html>
