@@ -42,7 +42,11 @@ def _esc(s):
 def ensure_tables():
     execute("""CREATE TABLE IF NOT EXISTS salon_teachers (
         id SERIAL PRIMARY KEY, name TEXT, phone10 TEXT UNIQUE, rate NUMERIC(10,2) DEFAULT 0,
-        slug TEXT UNIQUE, active BOOLEAN DEFAULT TRUE, created_at TIMESTAMP DEFAULT NOW())""")
+        slug TEXT UNIQUE, pkey TEXT, active BOOLEAN DEFAULT TRUE, created_at TIMESTAMP DEFAULT NOW())""")
+    try:
+        execute("ALTER TABLE salon_teachers ADD COLUMN IF NOT EXISTS pkey TEXT")
+    except Exception:
+        pass
     execute("""CREATE TABLE IF NOT EXISTS salon_classes (
         id SERIAL PRIMARY KEY, prof10 TEXT, alumno10 TEXT, alumno_name TEXT,
         start_utc TIMESTAMP, hours NUMERIC(4,1) DEFAULT 1, charge NUMERIC(10,2) DEFAULT 0,
@@ -69,12 +73,14 @@ def add_teacher(name, phone, rate):
         rate = float(rate or 0)
     except (TypeError, ValueError):
         rate = 0
-    ex = execute("SELECT slug FROM salon_teachers WHERE phone10=%s", [p10], fetch_one=True)
+    ex = execute("SELECT slug, pkey FROM salon_teachers WHERE phone10=%s", [p10], fetch_one=True)
     slug = (ex or {}).get("slug") or secrets.token_urlsafe(5).replace("_", "").replace("-", "")[:7].lower()
+    pkey = (ex or {}).get("pkey") or secrets.token_urlsafe(6).replace("_", "").replace("-", "")[:8]
     try:
-        execute("""INSERT INTO salon_teachers (name, phone10, rate, slug) VALUES (%s,%s,%s,%s)
-                   ON CONFLICT (phone10) DO UPDATE SET name=EXCLUDED.name, rate=EXCLUDED.rate, active=TRUE""",
-                [name, p10, rate, slug])
+        execute("""INSERT INTO salon_teachers (name, phone10, rate, slug, pkey) VALUES (%s,%s,%s,%s,%s)
+                   ON CONFLICT (phone10) DO UPDATE SET name=EXCLUDED.name, rate=EXCLUDED.rate,
+                     pkey=COALESCE(salon_teachers.pkey, EXCLUDED.pkey), active=TRUE""",
+                [name, p10, rate, slug, pkey])
     except Exception as e:
         logger.error(f"add_teacher failed: {e}")
         return {"ok": False, "error": "No se pudo guardar"}
@@ -237,8 +243,11 @@ def panel_html(msg="", ok=True):
             f'<div class="card"><div class="ph"><h2>{estado} {_esc(t["name"])}</h2>'
             f'<span class="rate">${float(t["rate"]):.0f}/clase</span></div>'
             f'<div class="linkrow"><input value="{link}" readonly onclick="this.select()">'
-            f'<button class="mini" onclick="copyL(\'{link}\')">📋 Copiar link</button></div>'
-            f'<p class="sub">Comparte este link con los alumnos de {_esc(t["name"])}. Ahí reservan su clase.</p>'
+            f'<button class="mini" onclick="copyL(\'{link}\')">📋 Alumnos</button></div>'
+            f'<p class="sub">Link para los <b>alumnos</b> de {_esc(t["name"])} (ahí reservan).</p>'
+            f'<div class="linkrow"><input value="{BASE}/profe/{t["slug"]}?k={t.get("pkey","")}" readonly onclick="this.select()">'
+            f'<button class="mini" onclick="copyL(\'{BASE}/profe/{t["slug"]}?k={t.get("pkey","")}\')">📋 Profe</button></div>'
+            f'<p class="sub">Link <b>privado del profe</b>: ve sus clases y quién le debe.</p>'
             f'<div class="als">{arows}</div></div>')
     if not teachers:
         blocks = '<div class="card"><div class="empty">Aún no hay profesores. Agrega el primero. 👇</div></div>'
@@ -292,6 +301,72 @@ function copyL(u){{navigator.clipboard&&navigator.clipboard.writeText(u);var t=d
 t.textContent='Link copiado ✓';t.style.cssText='position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#143024;color:#fff;padding:10px 16px;border-radius:10px;font-weight:700;z-index:9';document.body.appendChild(t);setTimeout(function(){{t.remove()}},1800);}}
 </script>
 </body></html>"""
+
+
+def profe_upcoming(prof10, limit=50):
+    rows = execute("""SELECT alumno_name, alumno10, start_utc, hours, charge FROM salon_classes
+                      WHERE prof10=%s AND start_utc >= %s ORDER BY start_utc LIMIT %s""",
+                   [prof10, datetime.utcnow() - timedelta(hours=3), limit], fetch_all=True) or []
+    out = []
+    for r in rows:
+        loc = r["start_utc"] + timedelta(hours=OFFSET) if r["start_utc"] else None
+        out.append({"alumno": r["alumno_name"], "phone": r["alumno10"], "local": loc,
+                    "hours": float(r["hours"] or 1), "charge": float(r["charge"] or 0)})
+    return out
+
+
+def profe_html(slug, key):
+    prof = execute("SELECT * FROM salon_teachers WHERE slug=%s", [(slug or "").strip().lower()], fetch_one=True)
+    prof = dict(prof) if prof else None
+    if not prof or (prof.get("pkey") or "") != (key or ""):
+        return "<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;text-align:center;padding:50px'>" \
+               "<h2>Acceso no válido</h2><p>Pídele al club tu link de profesor.</p></body>"
+    DIAS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+    MESES = ["", "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+    up = profe_upcoming(prof["phone10"])
+    prox = ""
+    for c in up:
+        cuando = (f'{DIAS[c["local"].weekday()]} {c["local"].day} {MESES[c["local"].month]} · {c["local"].strftime("%H:%M")}'
+                  if c["local"] else "")
+        prox += (f'<div class="cl"><div><b>{_esc(c["alumno"])}</b> <span class="tel">+52 {_esc(c["phone"])}</span>'
+                 f'<div class="td">{cuando} · {c["hours"]:g} h</div></div><span class="ch">${c["charge"]:.0f}</span></div>')
+    prox = prox or '<div class="empty">No tienes clases próximas.</div>'
+
+    als = alumnos_de_profe(prof["phone10"])
+    arows = ""
+    for a in als:
+        scls = "deuda" if a["saldo"] > 0.5 else "ok2"
+        arows += (f'<div class="cl"><div><b>{_esc(a["nombre"])}</b> <span class="tel">+52 {_esc(a["phone10"])}</span>'
+                  f'<div class="td">{a["clases"]} clases · {a["horas"]:g} h · pagado ${a["pagado"]:.0f}</div></div>'
+                  f'<span class="ch {scls}">${a["saldo"]:.0f}</span></div>')
+    arows = arows or '<div class="empty">Aún no tienes alumnos.</div>'
+    totdeuda = sum(a["saldo"] for a in als if a["saldo"] > 0)
+
+    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1"><title>{_esc(prof['name'])} · clases</title>
+<style>
+:root{{--navy:#012f58;--navy-l:#0a4a84;--gold:#c9a23c;--ink:#0f2033;--muted:#64768a;--line:#dde5ef;--ok:#1f8f4e;--danger:#c0392b}}
+*{{box-sizing:border-box}} body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef2f7;color:var(--ink);margin:0;padding:0 0 40px;line-height:1.45}}
+header{{background:linear-gradient(130deg,var(--navy),var(--navy-l));color:#fff;padding:18px;border-bottom:4px solid var(--gold)}}
+header h1{{margin:0;font-size:19px}} header p{{margin:3px 0 0;font-size:13px;opacity:.9}}
+.wrap{{max-width:560px;margin:0 auto;padding:0 16px}}
+.card{{background:#fff;border-radius:16px;box-shadow:0 8px 24px rgba(1,47,88,.1);padding:18px;margin:14px 0}}
+.card h2{{margin:0 0 10px;font-size:16px;color:var(--navy)}}
+.cl{{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--line)}}
+.cl:first-of-type{{border-top:0}} .td{{color:var(--muted);font-size:12px;margin-top:2px}}
+.tel{{color:var(--muted);font-size:12px}} .ch{{font-weight:800}} .ch.deuda{{color:var(--danger)}} .ch.ok2{{color:var(--ok)}}
+.empty{{text-align:center;color:var(--muted);padding:18px}}
+.sum{{background:#fdeaea;color:var(--danger);border-radius:12px;padding:12px;text-align:center;font-weight:800;margin-bottom:6px}}
+</style></head><body>
+<header><h1>👩‍🏫 {_esc(prof['name'])}</h1><p>Panel del profesor · Club de Pádel Victoria</p></header>
+<div class="wrap">
+<div class="card"><h2>🗓️ Próximas clases</h2>{prox}</div>
+<div class="card"><h2>👥 Mis alumnos (saldo)</h2>
+  {('<div class="sum">Te deben en total: $'+str(round(totdeuda))+'</div>') if totdeuda>0 else ''}
+  {arows}
+  <p class="td" style="margin-top:10px">Los pagos los registra el club en el panel. Si te pagan a ti, avísale al club para que lo anote.</p>
+</div>
+</div></body></html>"""
 
 
 # ─── PÁGINA PÚBLICA DEL ALUMNO (/clase/{slug}) ───

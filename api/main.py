@@ -2312,6 +2312,12 @@ async def clase_reservar(slug: str, request: Request):
                             status_code=302)
 
 
+@app.get("/profe/{slug}", response_class=HTMLResponse)
+async def profe_page(slug: str, k: str = Query("")):
+    from api import salon
+    return HTMLResponse(salon.profe_html(slug, k))
+
+
 @app.get("/clase/{slug}/mis")
 async def clase_mis(slug: str, phone: str = Query(...)):
     from api import salon
