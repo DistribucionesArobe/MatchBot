@@ -43,10 +43,13 @@ def ensure_tables():
     execute("""CREATE TABLE IF NOT EXISTS salon_teachers (
         id SERIAL PRIMARY KEY, name TEXT, phone10 TEXT UNIQUE, rate NUMERIC(10,2) DEFAULT 0,
         slug TEXT UNIQUE, pkey TEXT, active BOOLEAN DEFAULT TRUE, created_at TIMESTAMP DEFAULT NOW())""")
-    try:
-        execute("ALTER TABLE salon_teachers ADD COLUMN IF NOT EXISTS pkey TEXT")
-    except Exception:
-        pass
+    # Columnas que pudieron faltar en tablas creadas por versiones previas
+    for col, ddl in (("slug", "TEXT"), ("pkey", "TEXT"), ("rate", "NUMERIC(10,2) DEFAULT 0"),
+                     ("active", "BOOLEAN DEFAULT TRUE")):
+        try:
+            execute(f"ALTER TABLE salon_teachers ADD COLUMN IF NOT EXISTS {col} {ddl}")
+        except Exception:
+            pass
     execute("""CREATE TABLE IF NOT EXISTS salon_classes (
         id SERIAL PRIMARY KEY, prof10 TEXT, alumno10 TEXT, alumno_name TEXT,
         start_utc TIMESTAMP, hours NUMERIC(4,1) DEFAULT 1, charge NUMERIC(10,2) DEFAULT 0,
