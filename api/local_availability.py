@@ -69,10 +69,18 @@ def courts() -> list[dict]:
             for n, s in pairs]
 
 
-def sports() -> list[dict]:
-    """Deportes disponibles [{sport, label, n_courts}]."""
+# Deportes que NO se muestran en la página pública del cliente (son internos:
+# el Salón se reserva solo por el link de clases y el panel).
+PRIVATE_SPORTS = {"SALON"}
+
+
+def sports(include_private: bool = False) -> list[dict]:
+    """Deportes disponibles [{sport, label, n_courts}]. Por defecto oculta los
+    privados (Salón), para no mostrarlos en la página pública."""
     out = {}
     for c in courts():
+        if not include_private and c["sport"] in PRIVATE_SPORTS:
+            continue
         out.setdefault(c["sport"], {"sport": c["sport"], "label": c["sport_label"], "n_courts": 0})
         out[c["sport"]]["n_courts"] += 1
     return list(out.values())
@@ -130,8 +138,12 @@ def availability(date_str: str, sport: str = None) -> list[dict]:
     busy = _busy_by_court(date_str)
     now_utc = datetime.utcnow()
     result = []
+    want = sport.upper() if sport else None
     for c in courts():
-        if sport and c["sport"] != sport.upper():
+        if want and c["sport"] != want:
+            continue
+        # Oculta espacios privados (Salón) salvo que se pidan explícitamente
+        if not want and c["sport"] in PRIVATE_SPORTS:
             continue
         court_busy = busy.get(c["name"], [])
         dur = sport_duration(c["sport"])
