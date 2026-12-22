@@ -1118,8 +1118,12 @@ padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 18p
       <div><label class="fld">Fútbol — precio base (MXN)</label>
         <input class="t" type="number" name="precio_futbol" value="{_v('precio_futbol')}"></div>
     </div>
-    <label class="fld">Precio de clase (MXN)</label>
-    <input class="t" type="number" name="precio_clase" value="{_v('precio_clase')}">
+    <div class="two">
+      <div><label class="fld">Precio de clase (MXN)</label>
+        <input class="t" type="number" name="precio_clase" value="{_v('precio_clase')}"></div>
+      <div><label class="fld">Salón — la hora al profe (MXN)</label>
+        <input class="t" type="number" name="precio_salon_hora" value="{_v('precio_salon_hora')}"></div>
+    </div>
     <div class="links" style="margin-top:12px"><a href="/panel/precios">💲 Precios por día y hora →</a></div>
   </div>
 

@@ -53,9 +53,18 @@ def ensure_tables():
     execute("""CREATE TABLE IF NOT EXISTS salon_classes (
         id SERIAL PRIMARY KEY, prof10 TEXT, alumno10 TEXT, alumno_name TEXT,
         start_utc TIMESTAMP, hours NUMERIC(4,1) DEFAULT 1, charge NUMERIC(10,2) DEFAULT 0,
-        match_id TEXT, created_at TIMESTAMP DEFAULT NOW())""")
+        club_charge NUMERIC(10,2) DEFAULT 0, match_id TEXT, created_at TIMESTAMP DEFAULT NOW())""")
+    try:
+        execute("ALTER TABLE salon_classes ADD COLUMN IF NOT EXISTS club_charge NUMERIC(10,2) DEFAULT 0")
+    except Exception:
+        pass
+    # Pagos alumno→profe (cobro del profe)
     execute("""CREATE TABLE IF NOT EXISTS salon_payments (
         id SERIAL PRIMARY KEY, alumno10 TEXT, prof10 TEXT, amount NUMERIC(10,2),
+        note TEXT, created_by TEXT, created_at TIMESTAMP DEFAULT NOW())""")
+    # Pagos profe→club (la hora del salón)
+    execute("""CREATE TABLE IF NOT EXISTS salon_club_payments (
+        id SERIAL PRIMARY KEY, prof10 TEXT, amount NUMERIC(10,2),
         note TEXT, created_by TEXT, created_at TIMESTAMP DEFAULT NOW())""")
     try:
         from api import settings as st
@@ -134,18 +143,25 @@ def book_class(slug, alumno_name, alumno_phone, start_local_iso, hours=1.0):
         return {"ok": False, "error": "Elige una fecha y hora futura"}
     if not la.is_slot_free(COURT, start_iso, dur):
         return {"ok": False, "error": "El Salón ya está ocupado a esa hora. Elige otra."}
-    charge = float(prof["rate"]) * float(hours)
+    charge = float(prof["rate"]) * float(hours)          # cobro del profe al alumno
+    try:
+        from api import settings as st
+        club_rate = st.get_float("precio_salon_hora", 0)
+    except Exception:
+        club_rate = 0
+    club_charge = float(club_rate) * float(hours)        # cobro del club al profe (la hora)
     mid = "clase-" + _uuid.uuid4().hex[:16]
     try:
+        # En el calendario/ingresos del club, la reserva vale la HORA (club_charge)
         mirror.record(match_id=mid, court=COURT, sport="SALON", start_utc=start_iso, duration=dur,
-                      name=f"Clase: {alumno_name} con {prof['name']}", phone=a10, price=charge,
+                      name=f"Clase: {alumno_name} con {prof['name']}", phone=a10, price=club_charge,
                       payment_type="CLASE", source="clase",
                       notes=f"Clase con {prof['name']} · {hours:g} h")
         execute("UPDATE bookings_mirror SET end_utc=%s WHERE match_id=%s",
                 [start_utc + timedelta(minutes=dur), mid])
-        execute("""INSERT INTO salon_classes (prof10, alumno10, alumno_name, start_utc, hours, charge, match_id)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-                [prof["phone10"], a10, alumno_name, start_utc, hours, charge, mid])
+        execute("""INSERT INTO salon_classes (prof10, alumno10, alumno_name, start_utc, hours, charge, club_charge, match_id)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+                [prof["phone10"], a10, alumno_name, start_utc, hours, charge, club_charge, mid])
         from api import customers
         customers.touch_booking(a10, source="clase")
         if not customers.registered_name(a10):
@@ -171,6 +187,34 @@ def alumno_account(alumno_phone, prof10=None):
     cargo = float(c.get("cargo") or 0); pagado = float(pg.get("pagado") or 0)
     return {"clases": int(c.get("n") or 0), "horas": float(c.get("horas") or 0),
             "cargo": cargo, "pagado": pagado, "saldo": cargo - pagado}
+
+
+def profe_club_account(prof10) -> dict:
+    """Lo que el PROFE le debe al CLUB por la hora del salón."""
+    c = execute("""SELECT COALESCE(SUM(club_charge),0) AS cargo, COALESCE(SUM(hours),0) AS horas
+                   FROM salon_classes WHERE prof10=%s""", [prof10], fetch_one=True) or {}
+    p = execute("SELECT COALESCE(SUM(amount),0) AS pagado FROM salon_club_payments WHERE prof10=%s",
+                [prof10], fetch_one=True) or {}
+    cargo = float(c.get("cargo") or 0); pagado = float(p.get("pagado") or 0)
+    return {"horas": float(c.get("horas") or 0), "cargo": cargo, "pagado": pagado, "saldo": cargo - pagado}
+
+
+def add_club_payment(prof_phone, amount, note="", created_by="panel") -> dict:
+    ensure_tables()
+    p10 = _p10(prof_phone)
+    try:
+        amount = float(amount)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Monto inválido"}
+    if len(p10) < 10 or amount <= 0:
+        return {"ok": False, "error": "Profesor y monto requeridos"}
+    try:
+        execute("""INSERT INTO salon_club_payments (prof10, amount, note, created_by)
+                   VALUES (%s,%s,%s,%s)""", [p10, amount, (note or "")[:120], created_by])
+    except Exception as e:
+        logger.error(f"add_club_payment failed: {e}")
+        return {"ok": False, "error": "No se pudo guardar"}
+    return {"ok": True}
 
 
 def alumnos_de_profe(prof10):
@@ -229,19 +273,22 @@ def panel_html(msg="", ok=True):
         link = f"{BASE}/clase/{t['slug']}"
         estado = "✅" if t.get("active") else "⛔"
         als = alumnos_de_profe(t["phone10"])
-        arows = ""
-        for a in als:
-            scls = "deuda" if a["saldo"] > 0.5 else "ok2"
-            arows += (f'<div class="al"><div><b>{_esc(a["nombre"])}</b>'
-                      f'<div class="td">+52 {_esc(a["phone10"])} · {a["clases"]} clases · {a["horas"]:g} h</div></div>'
-                      f'<div class="anums"><span>cargo ${a["cargo"]:.0f}</span><span>pag ${a["pagado"]:.0f}</span>'
-                      f'<span class="{scls}">saldo ${a["saldo"]:.0f}</span>'
-                      f'<form method="post" action="/api/panel/salon/pago" class="pf">'
-                      f'<input type="hidden" name="alumno" value="{_esc(a["phone10"])}">'
-                      f'<input type="hidden" name="prof" value="{_esc(t["phone10"])}">'
-                      f'<input type="number" name="amount" placeholder="$ pago" min="0" step="10" required>'
-                      f'<button class="mini">Pagar</button></form></div>')
-        arows = arows or '<div class="td" style="padding:8px 0">Aún sin alumnos.</div>'
+        cuenta = profe_club_account(t["phone10"])
+        scls = "deuda" if cuenta["saldo"] > 0.5 else "ok2"
+        # Cuenta del profe CON EL CLUB (la hora)
+        arows = (
+            f'<div class="al"><div><b>Debe al club (la hora)</b>'
+            f'<div class="td">{cuenta["horas"]:g} h · cargo ${cuenta["cargo"]:.0f} · pagado ${cuenta["pagado"]:.0f}</div></div>'
+            f'<div class="anums"><span class="{scls}" style="font-size:16px">saldo ${cuenta["saldo"]:.0f}</span>'
+            f'<form method="post" action="/api/panel/salon/pago-club" class="pf">'
+            f'<input type="hidden" name="prof" value="{_esc(t["phone10"])}">'
+            f'<input type="number" name="amount" placeholder="$ abono" min="0" step="10" required>'
+            f'<button class="mini">Cobrar</button></form></div></div>')
+        # Resumen de alumnos (eso lo cobra el profe)
+        n_al = len(als)
+        deben_profe = sum(a["saldo"] for a in als if a["saldo"] > 0)
+        arows += (f'<div class="al"><div><b>Alumnos del profe</b>'
+                  f'<div class="td">{n_al} alumno(s) · le deben ${deben_profe:.0f} (lo cobra el profe)</div></div></div>')
         blocks += (
             f'<div class="card"><div class="ph"><h2>{estado} {_esc(t["name"])}</h2>'
             f'<span class="rate">${float(t["rate"]):.0f}/clase</span></div>'
@@ -318,7 +365,7 @@ def profe_upcoming(prof10, limit=50):
     return out
 
 
-def profe_html(slug, key):
+def profe_html(slug, key, msg="", ok=True):
     prof = execute("SELECT * FROM salon_teachers WHERE slug=%s", [(slug or "").strip().lower()], fetch_one=True)
     prof = dict(prof) if prof else None
     if not prof or (prof.get("pkey") or "") != (key or ""):
@@ -340,10 +387,15 @@ def profe_html(slug, key):
     for a in als:
         scls = "deuda" if a["saldo"] > 0.5 else "ok2"
         arows += (f'<div class="cl"><div><b>{_esc(a["nombre"])}</b> <span class="tel">+52 {_esc(a["phone10"])}</span>'
-                  f'<div class="td">{a["clases"]} clases · {a["horas"]:g} h · pagado ${a["pagado"]:.0f}</div></div>'
-                  f'<span class="ch {scls}">${a["saldo"]:.0f}</span></div>')
+                  f'<div class="td">{a["clases"]} clases · pagado ${a["pagado"]:.0f}</div></div>'
+                  f'<div class="pcol"><span class="ch {scls}">${a["saldo"]:.0f}</span>'
+                  f'<form method="post" action="/profe/{slug}/pago?k={_esc(key)}" class="pf">'
+                  f'<input type="hidden" name="alumno" value="{_esc(a["phone10"])}">'
+                  f'<input type="number" name="amount" placeholder="$ pago" min="0" step="10" required>'
+                  f'<button class="mini">Cobré</button></form></div></div>')
     arows = arows or '<div class="empty">Aún no tienes alumnos.</div>'
     totdeuda = sum(a["saldo"] for a in als if a["saldo"] > 0)
+    club = profe_club_account(prof["phone10"])
 
     return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width, initial-scale=1"><title>{_esc(prof['name'])} · clases</title>
@@ -360,14 +412,26 @@ header h1{{margin:0;font-size:19px}} header p{{margin:3px 0 0;font-size:13px;opa
 .tel{{color:var(--muted);font-size:12px}} .ch{{font-weight:800}} .ch.deuda{{color:var(--danger)}} .ch.ok2{{color:var(--ok)}}
 .empty{{text-align:center;color:var(--muted);padding:18px}}
 .sum{{background:#fdeaea;color:var(--danger);border-radius:12px;padding:12px;text-align:center;font-weight:800;margin-bottom:6px}}
+.pcol{{display:flex;flex-direction:column;align-items:flex-end;gap:5px}}
+.pf{{display:flex;gap:4px}} .pf input{{width:78px;padding:7px;border:1.5px solid var(--line);border-radius:8px;font-size:14px}}
+.mini{{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:7px 9px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}}
+.clubcard{{background:#fff7e6;border:1px solid #f0d9a0}} .clubcard .big{{font-size:22px;font-weight:800}}
+.aviso{{padding:12px 14px;border-radius:10px;margin:12px 0;font-weight:600}}
+.aviso.ok{{background:#e7f5ec;color:#1f7a37}}.aviso.err{{background:#fdecea;color:#c0392b}}
 </style></head><body>
 <header><h1>👩‍🏫 {_esc(prof['name'])}</h1><p>Panel del profesor · Club de Pádel Victoria</p></header>
 <div class="wrap">
+{f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ''}
 <div class="card"><h2>🗓️ Próximas clases</h2>{prox}</div>
-<div class="card"><h2>👥 Mis alumnos (saldo)</h2>
+<div class="card"><h2>👥 Mis alumnos · lo que TE deben a ti</h2>
   {('<div class="sum">Te deben en total: $'+str(round(totdeuda))+'</div>') if totdeuda>0 else ''}
   {arows}
-  <p class="td" style="margin-top:10px">Los pagos los registra el club en el panel. Si te pagan a ti, avísale al club para que lo anote.</p>
+  <p class="td" style="margin-top:10px">Cuando un alumno te pague, pon el monto y toca <b>Cobré</b>. Es tu cobro, lo registras tú.</p>
+</div>
+<div class="card clubcard"><h2>🏛️ Tu cuenta con el club (la hora del salón)</h2>
+  <p>Usaste <b>{club['horas']:g} h</b> · cargo ${club['cargo']:.0f} · pagado ${club['pagado']:.0f}</p>
+  <p class="big" style="color:{'#c0392b' if club['saldo']>0.5 else '#1f8f4e'}">Debes al club: ${club['saldo']:.0f}</p>
+  <p class="td">El club cobra la hora del salón. Esto lo registra el club cuando le pagas.</p>
 </div>
 </div></body></html>"""
 

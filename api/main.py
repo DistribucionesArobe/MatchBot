@@ -2313,9 +2313,40 @@ async def clase_reservar(slug: str, request: Request):
 
 
 @app.get("/profe/{slug}", response_class=HTMLResponse)
-async def profe_page(slug: str, k: str = Query("")):
+async def profe_page(slug: str, request: Request, k: str = Query("")):
     from api import salon
-    return HTMLResponse(salon.profe_html(slug, k))
+    qs = request.query_params
+    return HTMLResponse(salon.profe_html(slug, k, qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.post("/profe/{slug}/pago")
+async def profe_pago(slug: str, request: Request, k: str = Query("")):
+    from api import salon
+    from fastapi.responses import RedirectResponse
+    prof = salon.teacher_by_slug(slug)
+    row = execute("SELECT pkey, phone10 FROM salon_teachers WHERE slug=%s",
+                  [(slug or '').strip().lower()], fetch_one=True)
+    if not row or (row.get("pkey") or "") != k:
+        return HTMLResponse("<h3>Acceso no válido</h3>", status_code=403)
+    f = await request.form()
+    res = salon.add_payment(f.get("alumno", ""), f.get("amount", 0), row["phone10"],
+                            note="cobro del profe", created_by="profe")
+    m = "Pago registrado" if res.get("ok") else res.get("error", "Error")
+    return RedirectResponse(f"/profe/{slug}?k={k}&ok={1 if res.get('ok') else 0}&msg={m}", status_code=302)
+
+
+@app.post("/api/panel/salon/pago-club")
+async def panel_salon_pago_club(request: Request):
+    from api import auth, salon
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    res = salon.add_club_payment(f.get("prof", ""), f.get("amount", 0),
+                                 created_by=(user.get("name") or user.get("sub") or "panel"))
+    m = "Pago del profe al club registrado" if res.get("ok") else res.get("error", "Error")
+    return RedirectResponse(f"/panel/salon?ok={1 if res.get('ok') else 0}&msg={m}", status_code=302)
 
 
 @app.get("/clase/{slug}/mis")
