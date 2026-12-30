@@ -256,9 +256,12 @@ def pos_html(msg="", ok=True):
 .cats{{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}}
 .cat{{background:#fff;border:1.5px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer}}
 .cat.on{{background:var(--green);color:#fff;border-color:var(--green)}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}}
-.prod{{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:10px;cursor:pointer;text-align:left}}
-.prod:active{{background:#eef7f0}} .prod b{{font-size:13px;display:block;line-height:1.2}} .prod span{{color:var(--green-d);font-weight:800;font-size:14px}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}}
+.prod{{border:0;border-radius:14px;padding:12px;cursor:pointer;text-align:left;color:#fff;
+  min-height:86px;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 3px 8px rgba(0,0,0,.12)}}
+.prod:active{{transform:scale(.96)}} .prod b{{font-size:13px;display:block;line-height:1.15;text-shadow:0 1px 2px rgba(0,0,0,.2)}}
+.prod span{{font-weight:800;font-size:17px;align-self:flex-end}}
+.cat{{color:#fff;border:0}}
 .ticket{{position:sticky;top:12px;align-self:start}}
 .tk{{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}}
 .tk .q{{display:flex;align-items:center;gap:6px}} .tk button{{width:26px;height:26px;border-radius:7px;border:1.5px solid var(--line);background:#fff;font-weight:800;cursor:pointer}}
@@ -288,14 +291,18 @@ select{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);bo
 </div></div>
 <script>
 var P={data}, CAT='', T=[];
-function cats(){{var s=new Set(P.map(function(x){{return x.c}}));var h='<div class="cat'+(CAT===''?' on':'')+'" onclick="CAT=\\'\\';render()">Todos</div>';
-  s.forEach(function(c){{h+='<div class="cat'+(CAT===c?' on':'')+'" onclick="CAT=\\''+c+'\\';render()">'+c+'</div>'}});document.getElementById('cats').innerHTML=h;}}
+var PALETTE=['#e8743b','#2a9fd6','#2fa84a','#8e5bd1','#e05297','#d6a300','#17a2b8','#c0392b','#1f7a37','#5a6b8c'];
+function colorFor(c){{var s=0;for(var i=0;i<c.length;i++)s=(s*31+c.charCodeAt(i))>>>0;return PALETTE[s%PALETTE.length];}}
+function cats(){{var s=[...new Set(P.map(function(x){{return x.c}}))];
+  var h='<div class="cat'+(CAT===''?' on':'')+'" style="background:#143024" onclick="CAT=\\'\\';render()">Todos</div>';
+  s.forEach(function(c){{h+='<div class="cat'+(CAT===c?' on':'')+'" style="background:'+colorFor(c)+(CAT===c?'':';opacity:.85')+'" onclick="CAT=\\''+c+'\\';render()">'+c+'</div>'}});
+  document.getElementById('cats').innerHTML=h;}}
 function render(){{
   cats();
   var q=(document.getElementById('search').value||'').toLowerCase();
   var list=P.filter(function(x){{return (!CAT||x.c===CAT)&&(!q||x.n.toLowerCase().indexOf(q)>=0)}});
   document.getElementById('grid').innerHTML=list.map(function(x){{
-    return '<div class="prod" onclick="add('+x.id+')"><b>'+x.n+'</b><span>$'+x.p+'</span></div>'}}).join('')||'<div class="empty">Sin resultados</div>';
+    return '<div class="prod" style="background:'+colorFor(x.c)+'" onclick="add('+x.id+')"><b>'+x.n+'</b><span>$'+x.p+'</span></div>'}}).join('')||'<div class="empty">Sin resultados</div>';
   var tk=document.getElementById('tk');
   if(!T.length){{tk.innerHTML='<div class="empty">Toca productos para agregarlos.</div>';}}
   else{{tk.innerHTML=T.map(function(it,i){{return '<div class="tk"><div>'+it.n+'<br><small style="color:#6a807c">$'+it.p+'</small></div>'+
