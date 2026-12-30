@@ -708,6 +708,7 @@ section.visible { display:block; }
   <div class="nav-item" data-s="reportes">📊 Reportes</div>
   <div class="nav-item" data-s="torneos">🏆 Torneos</div>
   <a class="nav-item" href="/panel/recurrentes">🔁 Fijas</a>
+  <a class="nav-item" href="/panel/caja">💵 Por cobrar</a>
   <a class="nav-item" href="/panel/monederos">💰 Monedero</a>
   <a class="nav-item" href="/panel/salon">🏫 Salón</a>
   <a class="nav-item" href="/panel/precios">💲 Precios</a>
@@ -1144,6 +1145,19 @@ padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 18p
     <h2>🎾 Canchas</h2>
     <p class="sub">Una cancha por línea, formato <code>Nombre|DEPORTE</code> (PADEL o FOOTBALL7).</p>
     <textarea class="t" name="canchas" rows="8">{_v('canchas')}</textarea>
+  </div>
+
+  <div class="card">
+    <h2>🧾 Conexión con el POS (Sistema Mostrador)</h2>
+    <p class="sub">Al marcar una reserva "Cobrada", MatchBot avisa al POS para que entre al mismo Corte Z. Estos datos te los da la cuenta del POS.</p>
+    <label class="fld">URL del webhook del POS</label>
+    <input class="t" type="text" name="pos_webhook_url" value="{_v('pos_webhook_url')}" placeholder="https://sistemamostrador.com/api/ingresos-externos">
+    <div class="two">
+      <div><label class="fld">API key</label><input class="t" type="text" name="pos_api_key" value="{_v('pos_api_key')}"></div>
+      <div><label class="fld">Empresa (id) para canchas</label><input class="t" type="text" name="pos_empresa_id" value="{_v('pos_empresa_id')}"></div>
+    </div>
+    <label class="fld">Códigos de forma de pago (forma:código, por coma)</label>
+    <input class="t" type="text" name="pos_formas" value="{_v('pos_formas')}" placeholder="efectivo:01,debito:02,transferencia:03,credito:04">
   </div>
 
   <div class="card">

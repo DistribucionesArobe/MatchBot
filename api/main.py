@@ -117,7 +117,9 @@ async def startup():
         pricing.ensure_table()
         from api import salon
         salon.ensure_tables()
-        logger.info("📅💲🏫 Holidays + pricing + salón tables ready")
+        from api import pos
+        pos.ensure_cols()
+        logger.info("📅💲🏫💵 Holidays + pricing + salón + POS tables ready")
     except Exception as e:
         logger.warning(f"Loyalty tables init failed: {e}")
     asyncio.create_task(_loyalty_loop())
@@ -2235,6 +2237,40 @@ async def panel_monederos_page(request: Request):
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
     return HTMLResponse(wallet.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.get("/panel/caja", response_class=HTMLResponse)
+async def panel_caja_page(request: Request):
+    from api import auth, pos
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    return HTMLResponse(pos.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.post("/api/panel/cobrar")
+async def panel_cobrar(request: Request):
+    from api import auth, pos
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    res = await pos.mark_paid(f.get("match_id", ""), f.get("forma", "efectivo"),
+                              f.get("monto"), by=(user.get("name") or user.get("sub") or "panel"))
+    if res.get("ok"):
+        p = res.get("pos", {})
+        m = "Cobrada ✓"
+        if p.get("ok"):
+            m += " y enviada al POS"
+        elif p.get("skipped"):
+            m += " (POS sin configurar)"
+        elif p.get("error"):
+            m += f" (POS: {p['error']})"
+        return RedirectResponse(f"/panel/caja?ok=1&msg={m}", status_code=302)
+    return RedirectResponse(f"/panel/caja?ok=0&msg={res.get('error','Error')}", status_code=302)
 
 
 @app.get("/panel/salon", response_class=HTMLResponse)

@@ -51,6 +51,11 @@ DEFAULTS = {
     "precio_salon_hora": "150",  # lo que el profe paga al CLUB por hora de salón
     "cancel_horas": "12",   # horas antes para que el cliente pueda cancelar en línea
     "torneos_sheet_csv": "",  # URL CSV de la hoja de torneos (vacío = la del club)
+    # Integración POS (Sistema Mostrador) — webhook de ingresos
+    "pos_webhook_url": "",
+    "pos_api_key": "",
+    "pos_empresa_id": "5",
+    "pos_formas": "efectivo:01,debito:02,transferencia:03,credito:04",
     "paquetes_monedero": lambda: os.getenv("WALLET_PACKAGES", "1000:1300,2000:2300"),
     "tel_avisos": lambda: os.getenv("CLUB_NOTIFY_PHONE", "528342546466"),
     "tel_clases": lambda: os.getenv("CLASS_NOTIFY_PHONE", "528342546466"),
