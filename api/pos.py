@@ -99,6 +99,22 @@ async def cobrar_participante(match_id, participante, amount, forma, by="panel")
     if not row:
         return {"ok": False, "error": "Reserva no encontrada"}
     row = dict(row)
+    forma = (forma or "efectivo").strip().lower()
+    # Pago con monedero: descuenta saldo del cliente (no entra efectivo nuevo)
+    saldo_rest = None
+    if forma == "monedero":
+        from api import wallet
+        phone = row.get("phone10") or ""
+        if not phone:
+            return {"ok": False, "error": "La reserva no tiene teléfono para el monedero"}
+        try:
+            bal = wallet.balance(phone)
+        except Exception:
+            bal = 0
+        if bal + 0.01 < amount:
+            return {"ok": False, "error": f"Saldo insuficiente (tiene ${bal:.0f})"}
+        saldo_rest = wallet.debit(phone, amount, match_id=match_id,
+                                  concept=f"Pago reserva ({participante})")
     execute("""INSERT INTO booking_payments (match_id, participante, amount, forma, created_by)
                VALUES (%s,%s,%s,%s,%s)""", [match_id, participante[:80], amount, forma, by])
     # A la caja (para el corte)
@@ -295,6 +311,7 @@ def cobrar_html(match_id, msg="", ok=True):
     c = st2["when"]
     cuando = f'{DIAS[c.weekday()]} {c.day} {MES[c.month]} · {c.strftime("%H:%M")}' if c else ""
     opts = "".join(f'<option value="{k}">{v}</option>' for k, v in FORMAS)
+    opts += '<option value="monedero">💰 Monedero (saldo)</option>'
     parts = ""
     for p in st2["participants"]:
         if p["paid"]:

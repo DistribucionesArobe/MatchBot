@@ -2252,6 +2252,20 @@ async def panel_pos_page(request: Request):
     return HTMLResponse(caja.pos_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
 
 
+@app.get("/api/panel/wallet/saldo")
+async def panel_wallet_saldo(request: Request):
+    from api import auth, wallet
+    user = auth.current_user(request)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Sesión expirada"}, status_code=403)
+    phone = (request.query_params.get("phone") or "").strip()
+    try:
+        bal = wallet.balance(phone)
+        return JSONResponse({"ok": True, "saldo": float(bal)})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+
 @app.post("/api/panel/pos/vender")
 async def panel_pos_vender(request: Request):
     from api import auth, caja
@@ -2262,8 +2276,31 @@ async def panel_pos_vender(request: Request):
         body = await request.json()
     except Exception:
         return JSONResponse({"ok": False, "error": "Datos inválidos"}, status_code=400)
-    res = caja.record_sale(body.get("total"), body.get("forma", "efectivo"), body.get("items", []),
-                           source="tienda", vendedor=(user.get("name") or user.get("sub") or "caja"))
+    forma = (body.get("forma") or "efectivo").strip().lower()
+    total = body.get("total")
+    vend = user.get("name") or user.get("sub") or "caja"
+    # Pago con monedero: descuenta saldo del cliente (no entra efectivo nuevo a la caja)
+    if forma == "monedero":
+        from api import wallet
+        phone = (body.get("phone") or "").strip()
+        if not phone:
+            return JSONResponse({"ok": False, "error": "Falta el teléfono del cliente"}, status_code=400)
+        try:
+            bal = wallet.balance(phone)
+        except Exception:
+            bal = 0
+        if bal + 0.01 < float(total or 0):
+            return JSONResponse({"ok": False, "error": f"Saldo insuficiente (tiene ${bal:.0f})"}, status_code=400)
+        wallet.debit(phone, float(total or 0), concept="Venta en caja (monedero)")
+        res = caja.record_sale(total, "monedero", body.get("items", []), source="tienda",
+                               ref=wallet._phone10(phone), vendedor=vend)
+        if res.get("ok"):
+            try:
+                res["saldo"] = wallet.balance(phone)
+            except Exception:
+                pass
+        return JSONResponse(res)
+    res = caja.record_sale(total, forma, body.get("items", []), source="tienda", vendedor=vend)
     return JSONResponse(res)
 
 

@@ -22,6 +22,10 @@ OFFSET = int(os.getenv("CLUB_UTC_OFFSET", "-6"))
 FORMAS = [("efectivo", "Efectivo"), ("debito", "Débito"),
           ("transferencia", "Transferencia"), ("credito", "Crédito")]
 FORMA_LBL = dict(FORMAS)
+# El monedero NO es dinero que entra a la caja hoy (el cliente ya lo pagó al recargar).
+# Se registra aparte para explicar por qué el total vendido es mayor al efectivo+tarjeta recibido.
+MONEDERO = "monedero"
+MONEDERO_LBL = "Monedero (saldo)"
 SOURCE_LBL = {"tienda": "Tienda / Bar", "cancha": "Canchas", "clase": "Clases", "salon": "Salón"}
 
 
@@ -322,6 +326,7 @@ def pos_html(msg="", ok=True):
       <button class="pay cr" onclick="pay('credito')">💳 Crédito</button>
       <button class="pay tr" onclick="pay('transferencia')">🔁 Transfer</button>
     </div>
+    <button class="pay mon" style="width:100%;margin-top:10px;background:#8e5bd1" onclick="openMon()">💰 Pagar con monedero (saldo)</button>
   </div>
 </div></div>
 
@@ -349,6 +354,23 @@ def pos_html(msg="", ok=True):
       <button class="lim" onclick="REC='';drawCash()">Limpiar</button>
       <button class="ok" id="cash_ok" onclick="pay('efectivo')" disabled>✓ Cobrar</button>
     </div>
+  </div>
+</div>
+
+<div class="mbg" id="monbg">
+  <div class="cash">
+    <h3>💰 Pago con monedero</h3>
+    <div class="cbar"><span>Total a pagar</span><span class="big" id="mon_total">$0</span></div>
+    <div class="lbl">Teléfono del cliente (10 dígitos)</div>
+    <input id="mon_phone" inputmode="numeric" maxlength="10" placeholder="83412345678"
+      style="width:100%;font-size:22px;padding:14px;border:1.5px solid var(--line);border-radius:12px;text-align:center;letter-spacing:2px"
+      oninput="chkSaldo()">
+    <div class="chg" id="mon_bal" style="background:#f3f7f5;color:#334"><span>Saldo</span><span id="mon_balv">—</span></div>
+    <div class="cbtns" style="grid-template-columns:1fr 1.4fr">
+      <button class="can" onclick="closeMon()">Cancelar</button>
+      <button class="ok" id="mon_ok" onclick="pay('monedero')" disabled style="background:#8e5bd1">💰 Cobrar del saldo</button>
+    </div>
+    <p class="muted" style="font-size:12px;text-align:center;margin:10px 0 0">El saldo ya fue pagado antes, así que esta venta <b>no suma efectivo</b> al corte; aparece aparte como "Monedero".</p>
   </div>
 </div>
 
@@ -398,15 +420,41 @@ function drawCash(){{
   else{{cv.querySelector('span').textContent='Cambio';}}
   document.getElementById('cash_ok').disabled=(r+0.001<total());
 }}
+// ── Monedero ──
+var MONSALDO=null, monTimer=null;
+function openMon(){{if(!T.length)return;document.getElementById('mon_total').textContent=money(total());
+  document.getElementById('mon_phone').value='';document.getElementById('mon_balv').textContent='—';
+  document.getElementById('mon_ok').disabled=true;MONSALDO=null;document.getElementById('monbg').classList.add('on');}}
+function closeMon(){{document.getElementById('monbg').classList.remove('on');}}
+function chkSaldo(){{
+  var ph=(document.getElementById('mon_phone').value||'').replace(/\\D/g,'');
+  document.getElementById('mon_ok').disabled=true;
+  if(ph.length<10){{document.getElementById('mon_balv').textContent='—';return;}}
+  clearTimeout(monTimer);
+  monTimer=setTimeout(async function(){{
+    var r=await fetch('/api/panel/wallet/saldo?phone='+ph);var d=await r.json();
+    if(d.ok){{MONSALDO=d.saldo;var bv=document.getElementById('mon_balv');var bb=document.getElementById('mon_bal');
+      bv.textContent=money(d.saldo);
+      var ok=d.saldo+0.01>=total();
+      bb.style.background=ok?'#e7f5ec':'#fdecea';bb.style.color=ok?'#1f7a37':'#c0392b';
+      bb.querySelector('span').textContent=ok?'Saldo disponible':'Saldo insuficiente';
+      document.getElementById('mon_ok').disabled=!ok;}}
+    else{{document.getElementById('mon_balv').textContent='—';}}
+  }},350);
+}}
 async function pay(forma){{
   if(!T.length)return;
   var tot=total();
+  var payload={{items:T,total:tot,forma:forma}};
+  if(forma==='monedero'){{payload.phone=(document.getElementById('mon_phone').value||'').replace(/\\D/g,'');}}
   var btns=document.querySelectorAll('.pay,.cbtns .ok');btns.forEach(function(b){{b.disabled=true;}});
   var r=await fetch('/api/panel/pos/vender',{{method:'POST',headers:{{'Content-Type':'application/json'}},
-    body:JSON.stringify({{items:T,total:tot,forma:forma}})}});
+    body:JSON.stringify(payload)}});
   var d=await r.json();
-  if(d.ok){{var extra='';if(forma==='efectivo'){{var chg=(parseFloat(REC||'0')||0)-tot;if(chg>0.001)extra='\\nCambio: '+money(chg);}}
-    T=[];REC='';closeCash();render();alert('✅ Venta cobrada: '+money(tot)+extra);}}
+  if(d.ok){{var extra='';
+    if(forma==='efectivo'){{var chg=(parseFloat(REC||'0')||0)-tot;if(chg>0.001)extra='\\nCambio: '+money(chg);}}
+    if(forma==='monedero'&&d.saldo!=null){{extra='\\nSaldo restante: '+money(d.saldo);}}
+    T=[];REC='';closeCash();closeMon();render();alert('✅ Venta cobrada: '+money(tot)+extra);}}
   else{{alert('😕 '+(d.error||'Error'));render();}}
 }}
 render();
@@ -422,6 +470,13 @@ def corte_html(msg="", ok=True, corte=None):
     fp = tot.get("by_forma", {})
     bs = tot.get("by_source", {})
     frows = "".join(f'<tr><td>{v}</td><td class="r">${fp.get(k,0):.0f}</td></tr>' for k, v in FORMAS)
+    monto_mon = float(fp.get(MONEDERO, 0) or 0)
+    entro_caja = tot.get("total", 0) - monto_mon  # lo que de verdad entró hoy (efec+tarjeta+transfer)
+    mon_row = ""
+    if monto_mon > 0:
+        mon_row = (f'<tr style="background:#f6f1fb"><td>💰 {MONEDERO_LBL}<br>'
+                   f'<small class="muted">saldo ya pagado antes — no entró dinero hoy</small></td>'
+                   f'<td class="r">${monto_mon:.0f}</td></tr>')
     srows = "".join(f'<tr><td>{SOURCE_LBL.get(k,k)}</td><td class="r">${v:.0f}</td></tr>' for k, v in bs.items()) \
         or '<tr><td colspan=2 class="muted">—</td></tr>'
     aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
@@ -446,9 +501,12 @@ h2{{color:var(--green-d);font-size:16px;margin:0 0 6px}}
     <div><h2 style="font-size:18px">Club de Pádel Victoria · {title}</h2><div class="muted">{now}</div></div>
     <button class="btn noprint" onclick="window.print()" style="background:var(--blue)">🖨️ Imprimir / PDF</button>
   </div>
-  <div class="gt">Total: ${tot.get('total',0):.0f}</div>
+  <div class="gt">Total vendido: ${tot.get('total',0):.0f}</div>
   <h2>Por forma de pago</h2>
-  <table>{frows}<tr style="border-top:2px solid var(--line)"><td><b>Total</b></td><td class="r">${tot.get('total',0):.0f}</td></tr></table>
+  <table>{frows}{mon_row}
+    <tr style="border-top:2px solid var(--line)"><td><b>Total vendido</b></td><td class="r">${tot.get('total',0):.0f}</td></tr>
+    <tr style="background:#e7f5ec"><td><b>💵 Entró a caja hoy</b><br><small class="muted">efectivo + tarjeta + transferencia (sin monedero)</small></td><td class="r"><b>${entro_caja:.0f}</b></td></tr>
+  </table>
   <h2 style="margin-top:16px">Por origen</h2>
   <table>{srows}</table>
   <div class="muted" style="margin-top:8px">{tot.get('n',0)} movimientos</div>
