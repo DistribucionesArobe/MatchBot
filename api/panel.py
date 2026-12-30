@@ -708,7 +708,9 @@ section.visible { display:block; }
   <div class="nav-item" data-s="reportes">📊 Reportes</div>
   <div class="nav-item" data-s="torneos">🏆 Torneos</div>
   <a class="nav-item" href="/panel/recurrentes">🔁 Fijas</a>
+  <a class="nav-item" href="/panel/pos">🛒 Caja</a>
   <a class="nav-item" href="/panel/caja">💵 Por cobrar</a>
+  <a class="nav-item" href="/panel/corte">🧾 Corte</a>
   <a class="nav-item" href="/panel/monederos">💰 Monedero</a>
   <a class="nav-item" href="/panel/salon">🏫 Salón</a>
   <a class="nav-item" href="/panel/precios">💲 Precios</a>

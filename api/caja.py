@@ -1,0 +1,379 @@
+"""
+MatchBot — Caja / Punto de venta del club (todo en un sistema).
+
+El club opera 100% en MatchBot: canchas, clases, salón y la tiendita/bar.
+  - Productos: catálogo simple (nombre, precio, categoría).
+  - Ventas: ticket de productos + forma de pago (efectivo/débito/transferencia/crédito).
+  - Las canchas/clases cobradas (desde "Por cobrar") entran como venta origen 'cancha'.
+  - Corte del día: suma todo por FORMA DE PAGO y por ORIGEN, y se imprime/guarda PDF.
+
+Tablas: store_products, caja_sales, caja_cortes.
+"""
+import logging
+import os
+import json
+from datetime import datetime, timedelta
+
+from db.database import execute
+
+logger = logging.getLogger("matchbot.caja")
+OFFSET = int(os.getenv("CLUB_UTC_OFFSET", "-6"))
+
+FORMAS = [("efectivo", "Efectivo"), ("debito", "Débito"),
+          ("transferencia", "Transferencia"), ("credito", "Crédito")]
+FORMA_LBL = dict(FORMAS)
+SOURCE_LBL = {"tienda": "Tienda / Bar", "cancha": "Canchas", "clase": "Clases", "salon": "Salón"}
+
+
+DEFAULT_PRODUCTS = [
+    ("Agua", 20, "Bebida"), ("Agua mineral 600ml", 30, "Bebida"), ("Bohemia", 35, "Bebida"),
+    ("Coca 600ml", 30, "Bebida"), ("Coca lata Zero", 25, "Bebida"), ("Coca light", 25, "Bebida"),
+    ("Electro Suerox", 30, "Bebida"), ("Fuze Tea", 30, "Bebida"),
+    ("Gatorade/Powerade 600ml", 30, "Bebida"), ("Gatorade/Powerade litro", 40, "Bebida"),
+    ("Monster", 45, "Bebida"), ("Seltzer", 35, "Bebida"), ("Tecate", 30, "Bebida"),
+    ("Topo Chico / Schweppes", 35, "Bebida"),
+    ("Cancha estudiantes", 50, "Cancha"), ("Cancha normal", 125, "Cancha"), ("Cancha promo", 100, "Cancha"),
+    ("Amstel", 35, "Cerveza"), ("Carta Blanca", 30, "Cerveza"), ("Coors", 30, "Cerveza"),
+    ("Indio", 35, "Cerveza"), ("Michelob", 35, "Cerveza"),
+    ("Galletas", 20, "Comida"), ("Papas", 25, "Comida"),
+    ("Adidas Match Light 2026", 1790, "Palas"), ("Adidas RX Series 2026", 2850, "Palas"),
+    ("Bullpadel Vertex 05 W Cloud", 6060, "Palas"), ("Bullpadel Wonder", 5950, "Palas"),
+    ("Bullpadel XPlo 2025 Martin Di Nenno", 4280, "Palas"), ("Head Radical Team Light 2026", 3400, "Palas"),
+    ("Head Zephyr Pro", 2450, "Palas"), ("Nox AT10 Pro Cup SOFT by A. Tapia", 4990, "Palas"),
+    ("Siux Beat Hybrid 2026", 2499, "Palas"), ("Siux Diablo GO 4", 2720, "Palas"),
+    ("Siux Electra Elite 6 2026", 4150, "Palas"), ("Siux Valkiria Elite 2 2026", 6599, "Palas"),
+    ("Grip", 75, "Pro Shop"), ("Pelota Head", 200, "Pro Shop"), ("Pelota padel", 180, "Pro Shop"),
+    ("Protector de pala", 150, "Pro Shop"), ("Protector pala", 150, "Pro Shop"),
+]
+
+
+def ensure_tables():
+    execute("""CREATE TABLE IF NOT EXISTS store_products (
+        id SERIAL PRIMARY KEY, name TEXT, price NUMERIC(10,2) DEFAULT 0,
+        category TEXT, active BOOLEAN DEFAULT TRUE, created_at TIMESTAMP DEFAULT NOW())""")
+    execute("""CREATE TABLE IF NOT EXISTS caja_sales (
+        id SERIAL PRIMARY KEY, total NUMERIC(10,2) DEFAULT 0, forma_pago TEXT,
+        source TEXT DEFAULT 'tienda', ref TEXT, vendedor TEXT, items_json TEXT,
+        corte_id INT, created_at TIMESTAMP DEFAULT NOW())""")
+    execute("""CREATE TABLE IF NOT EXISTS caja_cortes (
+        id SERIAL PRIMARY KEY, opened_at TIMESTAMP, closed_at TIMESTAMP DEFAULT NOW(),
+        closed_by TEXT, totals_json TEXT, total NUMERIC(10,2) DEFAULT 0)""")
+    # Siembra el catálogo del club la primera vez (si está vacío)
+    try:
+        row = execute("SELECT COUNT(*) AS n FROM store_products", fetch_one=True)
+        if not row or int(row["n"]) == 0:
+            for n, p, c in DEFAULT_PRODUCTS:
+                execute("INSERT INTO store_products (name, price, category) VALUES (%s,%s,%s)", [n, p, c])
+            logger.info(f"🛒 Seeded {len(DEFAULT_PRODUCTS)} productos")
+    except Exception as e:
+        logger.warning(f"seed products failed: {e}")
+
+
+# ─── Productos ───
+def add_product(name, price, category=""):
+    ensure_tables()
+    name = (name or "").strip()[:80]
+    if not name:
+        return {"ok": False, "error": "Nombre requerido"}
+    try:
+        price = float(price or 0)
+    except (TypeError, ValueError):
+        price = 0
+    execute("INSERT INTO store_products (name, price, category) VALUES (%s,%s,%s)",
+            [name, price, (category or "").strip()[:40]])
+    return {"ok": True}
+
+
+def bulk_add(text):
+    """Pega 'Nombre, Precio, Categoría' (categoría opcional) por línea."""
+    ensure_tables()
+    import re
+    n = 0
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) >= 2:
+            name = parts[0]
+            price = re.sub(r"[^\d.]", "", parts[1])
+            cat = parts[2] if len(parts) >= 3 else ""
+            if name and price:
+                add_product(name, price, cat)
+                n += 1
+            continue
+        m = re.match(r"^(.*?)[\s;:\t]+\$?([\d]+(?:\.\d+)?)\s*$", line)
+        if m:
+            add_product(m.group(1), m.group(2))
+            n += 1
+    return n
+
+
+def delete_product(pid):
+    execute("UPDATE store_products SET active=FALSE WHERE id=%s", [pid])
+
+
+def list_products(active_only=True):
+    ensure_tables()
+    q = "SELECT * FROM store_products"
+    if active_only:
+        q += " WHERE active=TRUE"
+    q += " ORDER BY name"
+    try:
+        rows = execute(q, fetch_all=True) or []
+    except Exception:
+        rows = []
+    return [dict(r) for r in rows]
+
+
+# ─── Ventas ───
+def record_sale(total, forma, items, source="tienda", ref="", vendedor="caja"):
+    ensure_tables()
+    try:
+        total = float(total)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Total inválido"}
+    forma = (forma or "efectivo").strip().lower()
+    try:
+        execute("""INSERT INTO caja_sales (total, forma_pago, source, ref, vendedor, items_json)
+                   VALUES (%s,%s,%s,%s,%s,%s)""",
+                [total, forma, source, ref, vendedor, json.dumps(items or [], ensure_ascii=False)])
+    except Exception as e:
+        logger.error(f"record_sale failed: {e}")
+        return {"ok": False, "error": "No se pudo guardar"}
+    return {"ok": True}
+
+
+# ─── Corte ───
+def open_sales():
+    """Ventas aún no cerradas en un corte."""
+    try:
+        rows = execute("SELECT * FROM caja_sales WHERE corte_id IS NULL ORDER BY created_at",
+                       fetch_all=True) or []
+    except Exception:
+        rows = []
+    return [dict(r) for r in rows]
+
+
+def corte_totals(sales=None):
+    sales = open_sales() if sales is None else sales
+    by_forma = {k: 0.0 for k, _ in FORMAS}
+    by_source = {}
+    total = 0.0
+    for s in sales:
+        amt = float(s.get("total") or 0)
+        total += amt
+        f = (s.get("forma_pago") or "efectivo").lower()
+        by_forma[f] = by_forma.get(f, 0.0) + amt
+        src = s.get("source") or "tienda"
+        by_source[src] = by_source.get(src, 0.0) + amt
+    return {"total": total, "by_forma": by_forma, "by_source": by_source, "n": len(sales)}
+
+
+def close_corte(by="caja"):
+    sales = open_sales()
+    if not sales:
+        return {"ok": False, "error": "No hay ventas abiertas para cortar"}
+    tot = corte_totals(sales)
+    opened = min((s["created_at"] for s in sales if s.get("created_at")), default=datetime.utcnow())
+    row = execute("""INSERT INTO caja_cortes (opened_at, closed_by, totals_json, total)
+                     VALUES (%s,%s,%s,%s) RETURNING id""",
+                  [opened, by, json.dumps(tot, ensure_ascii=False), tot["total"]], fetch_one=True)
+    cid = row["id"] if row else None
+    execute("UPDATE caja_sales SET corte_id=%s WHERE corte_id IS NULL", [cid])
+    return {"ok": True, "corte_id": cid, "totals": tot}
+
+
+def _esc(s):
+    return (str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+_HEAD = """<style>
+:root{{--green:#2fa84a;--green-d:#1f7a37;--blue:#2a86aa;--ink:#143024;--muted:#6a807c;--line:#e8efec;--danger:#c0392b}}
+*{{box-sizing:border-box}} body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef4f1;color:var(--ink);margin:0;padding:0 0 40px;line-height:1.4}}
+header{{background:linear-gradient(130deg,#2fa84a,#2a86aa);color:#fff;padding:16px 20px;border-bottom:4px solid #c9a23c;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}}
+header h1{{margin:0;font-size:19px}} header a{{color:#fff;opacity:.92;font-size:14px;text-decoration:none;margin-right:12px}}
+.wrap{{max-width:980px;margin:0 auto;padding:0 16px}}
+.card{{background:#fff;border-radius:16px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:16px;margin:14px 0}}
+.aviso{{padding:12px 14px;border-radius:10px;margin:14px 0;font-weight:600}}
+.aviso.ok{{background:#e7f5ec;color:#1f7a37}}.aviso.err{{background:#fdecea;color:#c0392b}}
+.btn{{background:var(--green);color:#fff;border:0;border-radius:12px;padding:13px;font-size:16px;font-weight:800;cursor:pointer}}
+</style>"""
+
+
+def pos_html(msg="", ok=True):
+    prods = list_products()
+    cats = []
+    for p in prods:
+        c = p.get("category") or "Otros"
+        if c not in cats:
+            cats.append(c)
+    data = json.dumps([{"id": p["id"], "n": p["name"], "p": float(p["price"] or 0),
+                        "c": p.get("category") or "Otros"} for p in prods], ensure_ascii=False)
+    formas = "".join(f'<option value="{k}">{v}</option>' for k, v in FORMAS)
+    aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1"><title>Caja — MatchBot</title>{_HEAD}
+<style>
+.pos{{display:grid;grid-template-columns:1fr 320px;gap:16px}} @media(max-width:820px){{.pos{{grid-template-columns:1fr}}}}
+#search{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:12px;margin-bottom:10px}}
+.cats{{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}}
+.cat{{background:#fff;border:1.5px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer}}
+.cat.on{{background:var(--green);color:#fff;border-color:var(--green)}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}}
+.prod{{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:10px;cursor:pointer;text-align:left}}
+.prod:active{{background:#eef7f0}} .prod b{{font-size:13px;display:block;line-height:1.2}} .prod span{{color:var(--green-d);font-weight:800;font-size:14px}}
+.ticket{{position:sticky;top:12px;align-self:start}}
+.tk{{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}}
+.tk .q{{display:flex;align-items:center;gap:6px}} .tk button{{width:26px;height:26px;border-radius:7px;border:1.5px solid var(--line);background:#fff;font-weight:800;cursor:pointer}}
+.tk .rm{{color:var(--danger);border:0;background:none;font-size:16px;cursor:pointer}}
+.tot{{font-size:26px;font-weight:800;text-align:right;margin:10px 0}}
+select{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:12px}}
+.empty{{color:var(--muted);text-align:center;padding:20px;font-size:14px}}
+</style></head><body>
+<header><div><a href="/panel">← Panel</a><a href="/panel/corte">🧾 Corte del día</a><a href="/panel/productos">📦 Productos</a></div>
+<h1>🛒 Caja</h1></header>
+<div class="wrap">{aviso}
+<div class="pos">
+  <div class="card">
+    <input id="search" placeholder="Buscar producto…" oninput="render()">
+    <div class="cats" id="cats"></div>
+    <div class="grid" id="grid"></div>
+  </div>
+  <div class="card ticket">
+    <h3 style="margin:0 0 8px">Ticket</h3>
+    <div id="tk"><div class="empty">Toca productos para agregarlos.</div></div>
+    <div class="tot" id="tot">$0</div>
+    <label style="font-size:12px;font-weight:700;color:var(--muted)">Forma de pago</label>
+    <select id="forma">{formas}</select>
+    <button class="btn" style="width:100%;margin-top:12px" onclick="cobrar()">💵 Cobrar</button>
+    <button class="btn" style="width:100%;margin-top:6px;background:#fff;color:var(--danger);border:1.5px solid var(--danger)" onclick="T=[];render()">Vaciar</button>
+  </div>
+</div></div>
+<script>
+var P={data}, CAT='', T=[];
+function cats(){{var s=new Set(P.map(function(x){{return x.c}}));var h='<div class="cat'+(CAT===''?' on':'')+'" onclick="CAT=\\'\\';render()">Todos</div>';
+  s.forEach(function(c){{h+='<div class="cat'+(CAT===c?' on':'')+'" onclick="CAT=\\''+c+'\\';render()">'+c+'</div>'}});document.getElementById('cats').innerHTML=h;}}
+function render(){{
+  cats();
+  var q=(document.getElementById('search').value||'').toLowerCase();
+  var list=P.filter(function(x){{return (!CAT||x.c===CAT)&&(!q||x.n.toLowerCase().indexOf(q)>=0)}});
+  document.getElementById('grid').innerHTML=list.map(function(x){{
+    return '<div class="prod" onclick="add('+x.id+')"><b>'+x.n+'</b><span>$'+x.p+'</span></div>'}}).join('')||'<div class="empty">Sin resultados</div>';
+  var tk=document.getElementById('tk');
+  if(!T.length){{tk.innerHTML='<div class="empty">Toca productos para agregarlos.</div>';}}
+  else{{tk.innerHTML=T.map(function(it,i){{return '<div class="tk"><div>'+it.n+'<br><small style="color:#6a807c">$'+it.p+'</small></div>'+
+    '<div class="q"><button onclick="chg('+i+',-1)">−</button>'+it.q+'<button onclick="chg('+i+',1)">+</button>'+
+    '<button class="rm" onclick="chg('+i+',-99)">✕</button></div></div>'}}).join('');}}
+  document.getElementById('tot').textContent='$'+T.reduce(function(a,it){{return a+it.p*it.q}},0);
+}}
+function add(id){{var p=P.find(function(x){{return x.id===id}});var e=T.find(function(t){{return t.id===id}});
+  if(e)e.q++;else T.push({{id:id,n:p.n,p:p.p,q:1}});render();}}
+function chg(i,d){{if(d===-99){{T.splice(i,1)}}else{{T[i].q+=d;if(T[i].q<=0)T.splice(i,1)}}render();}}
+async function cobrar(){{
+  if(!T.length)return;
+  var total=T.reduce(function(a,it){{return a+it.p*it.q}},0);
+  var r=await fetch('/api/panel/pos/vender',{{method:'POST',headers:{{'Content-Type':'application/json'}},
+    body:JSON.stringify({{items:T,total:total,forma:document.getElementById('forma').value}})}});
+  var d=await r.json();
+  if(d.ok){{T=[];render();alert('✅ Venta cobrada: $'+Math.round(total));}}else{{alert('😕 '+(d.error||'Error'));}}
+}}
+render();
+</script>
+</body></html>"""
+
+
+def corte_html(msg="", ok=True, corte=None):
+    if corte:
+        tot = corte.get("totals", {})
+    else:
+        tot = corte_totals()
+    fp = tot.get("by_forma", {})
+    bs = tot.get("by_source", {})
+    frows = "".join(f'<tr><td>{v}</td><td class="r">${fp.get(k,0):.0f}</td></tr>' for k, v in FORMAS)
+    srows = "".join(f'<tr><td>{SOURCE_LBL.get(k,k)}</td><td class="r">${v:.0f}</td></tr>' for k, v in bs.items()) \
+        or '<tr><td colspan=2 class="muted">—</td></tr>'
+    aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+    title = f"Corte #{corte['id']} (cerrado)" if corte else "Corte del día (abierto)"
+    now = (datetime.utcnow() + timedelta(hours=OFFSET)).strftime("%d/%m/%Y %H:%M")
+    accion = "" if corte else ('<form method="post" action="/api/panel/corte/cerrar" '
+        'onsubmit="return confirm(\'¿Cerrar el corte? Se congelan las ventas y sacas el PDF.\')">'
+        '<button class="btn" style="width:100%;margin-top:14px">🔒 Cerrar corte y generar PDF</button></form>')
+    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1"><title>Corte — MatchBot</title>{_HEAD}
+<style>
+table{{width:100%;border-collapse:collapse}} td{{padding:9px 6px;border-bottom:1px solid var(--line);font-size:15px}}
+td.r{{text-align:right;font-weight:800}} .muted{{color:var(--muted)}}
+.gt{{font-size:30px;font-weight:800;text-align:center;margin:8px 0;color:var(--green-d)}}
+h2{{color:var(--green-d);font-size:16px;margin:0 0 6px}}
+@media print{{header,.noprint{{display:none}} .card{{box-shadow:none;border:1px solid #ccc}}}}
+</style></head><body>
+<header class="noprint"><div><a href="/panel">← Panel</a><a href="/panel/pos">🛒 Caja</a></div><h1>🧾 Corte</h1></header>
+<div class="wrap">{aviso}
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <div><h2 style="font-size:18px">Club de Pádel Victoria · {title}</h2><div class="muted">{now}</div></div>
+    <button class="btn noprint" onclick="window.print()" style="background:var(--blue)">🖨️ Imprimir / PDF</button>
+  </div>
+  <div class="gt">Total: ${tot.get('total',0):.0f}</div>
+  <h2>Por forma de pago</h2>
+  <table>{frows}<tr style="border-top:2px solid var(--line)"><td><b>Total</b></td><td class="r">${tot.get('total',0):.0f}</td></tr></table>
+  <h2 style="margin-top:16px">Por origen</h2>
+  <table>{srows}</table>
+  <div class="muted" style="margin-top:8px">{tot.get('n',0)} movimientos</div>
+  {accion}
+</div>
+</div></body></html>"""
+
+
+def productos_html(msg="", ok=True):
+    prods = list_products()
+    aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+    rows = "".join(
+        f'<div class="pr"><div><b>{_esc(p["name"])}</b> <span class="cat">{_esc(p.get("category") or "")}</span></div>'
+        f'<div class="pa">${float(p["price"]):.0f}'
+        f'<form method="post" action="/api/panel/productos/borrar" style="display:inline" onsubmit="return confirm(\'¿Quitar?\')">'
+        f'<input type="hidden" name="id" value="{p["id"]}"><button class="x">✕</button></form></div></div>'
+        for p in prods)
+    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1"><title>Productos — MatchBot</title>{_HEAD}
+<style>.pr{{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line)}}
+.pr:first-of-type{{border-top:0}} .cat{{font-size:11px;font-weight:800;color:var(--blue);background:#eaf2f7;padding:2px 7px;border-radius:6px}}
+.pa{{display:flex;align-items:center;gap:8px;font-weight:800}} .x{{background:none;border:0;color:var(--danger);font-size:16px;cursor:pointer}}
+label.fld{{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:10px 0 4px;text-transform:uppercase}}
+input,textarea{{width:100%;font-size:16px;padding:11px;border:1.5px solid var(--line);border-radius:10px}}
+.two{{display:flex;gap:10px}}.two>div{{flex:1}}
+</style></head><body>
+<header><div><a href="/panel/pos">← Caja</a></div><h1>📦 Productos ({len(prods)})</h1></header>
+<div class="wrap">{aviso}
+<div class="card"><h3 style="margin:0 0 8px">➕ Agregar producto</h3>
+  <form method="post" action="/api/panel/productos/add">
+    <div class="two"><div><label class="fld">Nombre</label><input name="name" required></div>
+    <div><label class="fld">Precio</label><input type="number" name="price" step="5" min="0" required></div>
+    <div><label class="fld">Categoría</label><input name="category" placeholder="Bebida, Palas…"></div></div>
+    <button class="btn" style="width:100%;margin-top:12px">Guardar</button>
+  </form>
+  <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:800;color:var(--green-d)">Importar lista (pegar)</summary>
+    <form method="post" action="/api/panel/productos/bulk">
+      <label class="fld">Una por línea: Nombre, Precio, Categoría</label>
+      <textarea name="texto" rows="6" placeholder="Coca 600ml, 30, Bebida"></textarea>
+      <button class="btn" style="width:100%;margin-top:8px">Importar</button>
+    </form>
+  </details>
+</div>
+<div class="card"><h3 style="margin:0 0 6px">Catálogo</h3>{rows or '<div style="color:#6a807c;text-align:center;padding:16px">Sin productos.</div>'}</div>
+</div></body></html>"""
+
+
+def get_corte(cid):
+    r = execute("SELECT * FROM caja_cortes WHERE id=%s", [cid], fetch_one=True)
+    if not r:
+        return None
+    d = dict(r)
+    try:
+        d["totals"] = json.loads(d.get("totals_json") or "{}")
+    except Exception:
+        d["totals"] = {}
+    d["sales"] = [dict(s) for s in (execute("SELECT * FROM caja_sales WHERE corte_id=%s ORDER BY created_at",
+                                            [cid], fetch_all=True) or [])]
+    return d

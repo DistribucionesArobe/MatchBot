@@ -107,6 +107,16 @@ async def mark_paid(match_id: str, forma: str, monto=None, by: str = "panel") ->
         return {"ok": False, "error": "No se pudo marcar pagada"}
     when_local = (row.get("start_utc") + timedelta(hours=OFFSET)) if row.get("start_utc") else None
     concepto = f"{row.get('court','')} · {row.get('customer_name','')}"
+    # Registrar en la CAJA de MatchBot (para el corte del día)
+    try:
+        from api import caja
+        src = row.get("source") or ""
+        caja_src = "clase" if src in ("clase",) else ("salon" if src in ("salon",) else "cancha")
+        caja.record_sale(monto, forma, [{"n": concepto, "p": monto, "q": 1}],
+                         source=caja_src, ref=match_id, vendedor=by)
+    except Exception as e:
+        logger.warning(f"caja record from court failed: {e}")
+    # Webhook al POS central (opcional, si está configurado)
     hook = await _send_webhook(match_id, monto, forma, concepto, when_local)
     return {"ok": True, "pos": hook}
 

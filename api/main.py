@@ -119,7 +119,9 @@ async def startup():
         salon.ensure_tables()
         from api import pos
         pos.ensure_cols()
-        logger.info("📅💲🏫💵 Holidays + pricing + salón + POS tables ready")
+        from api import caja
+        caja.ensure_tables()
+        logger.info("📅💲🏫💵🛒 Holidays + pricing + salón + POS + caja ready")
     except Exception as e:
         logger.warning(f"Loyalty tables init failed: {e}")
     asyncio.create_task(_loyalty_loop())
@@ -2237,6 +2239,109 @@ async def panel_monederos_page(request: Request):
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
     return HTMLResponse(wallet.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.get("/panel/pos", response_class=HTMLResponse)
+async def panel_pos_page(request: Request):
+    from api import auth, caja
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    return HTMLResponse(caja.pos_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.post("/api/panel/pos/vender")
+async def panel_pos_vender(request: Request):
+    from api import auth, caja
+    user = auth.current_user(request)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Sesión expirada"}, status_code=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Datos inválidos"}, status_code=400)
+    res = caja.record_sale(body.get("total"), body.get("forma", "efectivo"), body.get("items", []),
+                           source="tienda", vendedor=(user.get("name") or user.get("sub") or "caja"))
+    return JSONResponse(res)
+
+
+@app.get("/panel/productos", response_class=HTMLResponse)
+async def panel_productos_page(request: Request):
+    from api import auth, caja
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    return HTMLResponse(caja.productos_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.post("/api/panel/productos/add")
+async def panel_productos_add(request: Request):
+    from api import auth, caja
+    from fastapi.responses import RedirectResponse
+    if not auth.current_user(request):
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    caja.add_product(f.get("name", ""), f.get("price", 0), f.get("category", ""))
+    return RedirectResponse("/panel/productos?ok=1&msg=Producto guardado", status_code=302)
+
+
+@app.post("/api/panel/productos/bulk")
+async def panel_productos_bulk(request: Request):
+    from api import auth, caja
+    from fastapi.responses import RedirectResponse
+    if not auth.current_user(request):
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    n = caja.bulk_add(f.get("texto", ""))
+    return RedirectResponse(f"/panel/productos?ok=1&msg={n} productos importados", status_code=302)
+
+
+@app.post("/api/panel/productos/borrar")
+async def panel_productos_del(request: Request):
+    from api import auth, caja
+    from fastapi.responses import RedirectResponse
+    if not auth.current_user(request):
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    try:
+        caja.delete_product(int(f.get("id") or 0))
+    except ValueError:
+        pass
+    return RedirectResponse("/panel/productos?ok=1&msg=Producto quitado", status_code=302)
+
+
+@app.get("/panel/corte", response_class=HTMLResponse)
+async def panel_corte_page(request: Request):
+    from api import auth, caja
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    corte = None
+    if qs.get("corte"):
+        try:
+            corte = caja.get_corte(int(qs.get("corte")))
+        except ValueError:
+            corte = None
+    return HTMLResponse(caja.corte_html(qs.get("msg", ""), qs.get("ok", "1") == "1", corte))
+
+
+@app.post("/api/panel/corte/cerrar")
+async def panel_corte_cerrar(request: Request):
+    from api import auth, caja
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    res = caja.close_corte(by=(user.get("name") or user.get("sub") or "caja"))
+    if res.get("ok"):
+        return RedirectResponse(f"/panel/corte?corte={res['corte_id']}&ok=1&msg=Corte cerrado", status_code=302)
+    return RedirectResponse(f"/panel/corte?ok=0&msg={res.get('error','Error')}", status_code=302)
 
 
 @app.get("/panel/caja", response_class=HTMLResponse)
