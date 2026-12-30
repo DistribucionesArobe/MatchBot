@@ -2422,6 +2422,50 @@ async def panel_cobrar(request: Request):
     return RedirectResponse(f"/panel/caja?ok=0&msg={res.get('error','Error')}", status_code=302)
 
 
+@app.get("/panel/cobrar/{match_id}", response_class=HTMLResponse)
+async def panel_cobrar_reserva(match_id: str, request: Request):
+    from api import auth, pos
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    return HTMLResponse(pos.cobrar_html(match_id, qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.post("/api/panel/cobrar/participante")
+async def panel_cobrar_participante(request: Request):
+    from api import auth, pos
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    mid = f.get("match_id", "")
+    res = await pos.cobrar_participante(mid, f.get("participante", ""), f.get("monto"),
+                                        f.get("forma", "efectivo"),
+                                        by=(user.get("name") or user.get("sub") or "panel"))
+    if res.get("ok"):
+        return RedirectResponse(f"/panel/cobrar/{mid}?ok=1&msg=Cobrado ✓", status_code=302)
+    return RedirectResponse(f"/panel/cobrar/{mid}?ok=0&msg={res.get('error','Error')}", status_code=302)
+
+
+@app.post("/api/panel/cobrar/todo")
+async def panel_cobrar_todo(request: Request):
+    from api import auth, pos
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    mid = f.get("match_id", "")
+    res = await pos.cobrar_todo(mid, f.get("forma", "efectivo"),
+                                by=(user.get("name") or user.get("sub") or "panel"))
+    if res.get("ok"):
+        return RedirectResponse(f"/panel/cobrar/{mid}?ok=1&msg=Cobrado todo ✓", status_code=302)
+    return RedirectResponse(f"/panel/cobrar/{mid}?ok=0&msg={res.get('error','Error')}", status_code=302)
+
+
 @app.get("/panel/salon", response_class=HTMLResponse)
 async def panel_salon_page(request: Request):
     from api import auth, salon

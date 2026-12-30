@@ -785,6 +785,7 @@ section.visible { display:block; }
     <p class="modal-sub" id="dm_info"></p>
     <div class="modal-btns">
       <button type="button" class="cancelbtn" onclick="closeDetail()">Cerrar</button>
+      <button type="button" class="okbtn" id="dm_cobrar" style="background:#2fa84a;color:#fff">💵 Cobrar</button>
       <button type="button" class="dangerbtn" id="dm_cancel">🗑️ Cancelar reserva</button>
     </div>
   </div>
@@ -869,6 +870,8 @@ function openDetail(bl){
   document.getElementById('dm_name').textContent = '🎾 ' + name;
   document.getElementById('dm_info').textContent = court + ' · ' + time +
     ' — arrastra el cuadro para cambiar hora o cancha';
+  var cob = document.getElementById('dm_cobrar');
+  if (cob) cob.onclick = function(){ location.href = '/panel/cobrar/' + encodeURIComponent(bl.dataset.mid); };
   var btn = document.getElementById('dm_cancel');
   btn.disabled = false; btn.textContent = '🗑️ Cancelar reserva';
   btn.onclick = function(){
