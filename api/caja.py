@@ -251,75 +251,163 @@ def pos_html(msg="", ok=True):
     return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width, initial-scale=1"><title>Caja — MatchBot</title>{_HEAD}
 <style>
-.pos{{display:grid;grid-template-columns:1fr 320px;gap:16px}} @media(max-width:820px){{.pos{{grid-template-columns:1fr}}}}
-#search{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:12px;margin-bottom:10px}}
-.cats{{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}}
-.cat{{background:#fff;border:1.5px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer}}
-.cat.on{{background:var(--green);color:#fff;border-color:var(--green)}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}}
-.prod{{border:0;border-radius:14px;padding:12px;cursor:pointer;text-align:left;color:#fff;
-  min-height:86px;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 3px 8px rgba(0,0,0,.12)}}
-.prod:active{{transform:scale(.96)}} .prod b{{font-size:13px;display:block;line-height:1.15;text-shadow:0 1px 2px rgba(0,0,0,.2)}}
-.prod span{{font-weight:800;font-size:17px;align-self:flex-end}}
-.cat{{color:#fff;border:0}}
-.ticket{{position:sticky;top:12px;align-self:start}}
-.tk{{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}}
-.tk .q{{display:flex;align-items:center;gap:6px}} .tk button{{width:26px;height:26px;border-radius:7px;border:1.5px solid var(--line);background:#fff;font-weight:800;cursor:pointer}}
+.wrap{{max-width:1180px}}
+.pos{{display:grid;grid-template-columns:1fr 360px;gap:16px}} @media(max-width:900px){{.pos{{grid-template-columns:1fr}}}}
+#search{{width:100%;font-size:16px;padding:13px;border:1.5px solid var(--line);border-radius:12px;margin-bottom:10px}}
+.cats{{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}}
+.cat{{border-radius:999px;padding:7px 14px;font-size:13px;font-weight:800;cursor:pointer;color:#fff;border:0}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}}
+.prod{{border:0;border-radius:16px;padding:14px;cursor:pointer;text-align:left;color:#fff;
+  min-height:120px;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 4px 12px rgba(0,0,0,.14)}}
+.prod:active{{transform:scale(.96)}} .prod b{{font-size:14px;display:block;line-height:1.2;text-shadow:0 1px 2px rgba(0,0,0,.22)}}
+.prod span{{font-weight:800;font-size:22px;align-self:flex-end;text-shadow:0 1px 2px rgba(0,0,0,.22)}}
+/* Orden */
+.ticket{{position:sticky;top:12px;align-self:start;padding:18px}}
+.ordhead{{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}}
+.ordhead h3{{margin:0;font-size:18px}} .clr{{color:var(--danger);font-size:13px;font-weight:700;cursor:pointer;background:none;border:0}}
+.tk{{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 0;border-top:1px solid var(--line)}}
+.tk .nm{{flex:1;min-width:0}} .tk .nm b{{font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.tk .nm small{{color:var(--muted);font-size:12px}}
+.tk .q{{display:flex;align-items:center;gap:8px}} .stp{{width:34px;height:34px;border-radius:9px;border:0;font-weight:800;font-size:18px;cursor:pointer;color:#fff}}
+.stp.m{{background:#eef2f7;color:#334}} .stp.p{{background:var(--blue)}}
+.tk .qn{{min-width:18px;text-align:center;font-weight:800}}
+.tk .lt{{min-width:66px;text-align:right;font-weight:800;font-size:15px}}
 .tk .rm{{color:var(--danger);border:0;background:none;font-size:16px;cursor:pointer}}
-.tot{{font-size:26px;font-weight:800;text-align:right;margin:10px 0}}
-select{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:12px}}
-.empty{{color:var(--muted);text-align:center;padding:20px;font-size:14px}}
+.sumrow{{display:flex;justify-content:space-between;color:var(--muted);font-size:14px;padding:3px 0;border-top:1px solid var(--line);margin-top:8px}}
+.totrow{{display:flex;justify-content:space-between;align-items:baseline;margin:8px 0 14px}}
+.totrow .l{{font-size:22px;font-weight:800}} .totrow .v{{font-size:30px;font-weight:800}}
+.pays{{display:grid;grid-template-columns:1fr 1fr;gap:10px}}
+.pay{{border:0;border-radius:14px;padding:16px 10px;font-size:15px;font-weight:800;color:#fff;cursor:pointer;box-shadow:0 3px 8px rgba(0,0,0,.12)}}
+.pay:active{{transform:scale(.97)}} .pay:disabled{{opacity:.45;cursor:not-allowed}}
+.pay.ef{{background:#2fa84a}} .pay.de{{background:#2a86aa}} .pay.cr{{background:#8e5bd1}} .pay.tr{{background:#e07b2a}}
+.empty{{color:var(--muted);text-align:center;padding:24px;font-size:14px}}
+/* Modal efectivo */
+.mbg{{position:fixed;inset:0;background:rgba(10,24,18,.55);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}}
+.mbg.on{{display:flex}}
+.cash{{background:#fff;border-radius:20px;max-width:430px;width:100%;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.3)}}
+.cash h3{{margin:0 0 14px;text-align:center;font-size:20px}}
+.cbar{{display:flex;justify-content:space-between;align-items:center;background:#f3f7f5;border-radius:12px;padding:12px 16px;font-weight:700}}
+.cbar .big{{font-size:22px;font-weight:800}}
+.lbl{{font-size:12px;font-weight:800;color:var(--muted);letter-spacing:.3px;margin:16px 0 6px}}
+.disp{{border:1.5px solid var(--line);border-radius:12px;padding:16px 18px;text-align:right;font-size:34px;font-weight:800;min-height:68px;color:#143024}}
+.disp.z{{color:#c3ccca}}
+.quick{{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}}
+.quick button{{background:#eef2f7;border:0;border-radius:10px;padding:11px 4px;font-weight:800;cursor:pointer;font-size:14px}}
+.kp{{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}}
+.kp button{{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:16px;font-size:22px;font-weight:800;cursor:pointer}}
+.kp button:active{{background:#f0f4f2}}
+.chg{{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding:12px 16px;border-radius:12px;background:#e7f5ec;color:#1f7a37;font-weight:800;font-size:18px}}
+.chg.neg{{background:#fdecea;color:#c0392b}}
+.cbtns{{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:8px;margin-top:14px}}
+.cbtns button{{border:0;border-radius:12px;padding:14px;font-weight:800;cursor:pointer;font-size:15px}}
+.cbtns .can{{background:#eef2f7;color:#334}} .cbtns .lim{{background:#fdf3d6;color:#9a6b00}}
+.cbtns .ok{{background:#2fa84a;color:#fff}} .cbtns .ok:disabled{{opacity:.4;cursor:not-allowed}}
 </style></head><body>
 <header><div><a href="/panel">← Panel</a><a href="/panel/corte">🧾 Corte del día</a><a href="/panel/productos">📦 Productos</a></div>
-<h1>🛒 Caja</h1></header>
+<h1>🛒 Caja — Mostrador</h1></header>
 <div class="wrap">{aviso}
 <div class="pos">
   <div class="card">
-    <input id="search" placeholder="Buscar producto…" oninput="render()">
+    <input id="search" placeholder="Buscar producto (opcional)…" oninput="render()">
     <div class="cats" id="cats"></div>
     <div class="grid" id="grid"></div>
   </div>
   <div class="card ticket">
-    <h3 style="margin:0 0 8px">Ticket</h3>
-    <div id="tk"><div class="empty">Toca productos para agregarlos.</div></div>
-    <div class="tot" id="tot">$0</div>
-    <label style="font-size:12px;font-weight:700;color:var(--muted)">Forma de pago</label>
-    <select id="forma">{formas}</select>
-    <button class="btn" style="width:100%;margin-top:12px" onclick="cobrar()">💵 Cobrar</button>
-    <button class="btn" style="width:100%;margin-top:6px;background:#fff;color:var(--danger);border:1.5px solid var(--danger)" onclick="T=[];render()">Vaciar</button>
+    <div class="ordhead"><h3 id="ordtitle">Orden</h3><button class="clr" onclick="T=[];render()">Limpiar</button></div>
+    <div id="tk"><div class="empty">Toca un producto para agregarlo.</div></div>
+    <div class="totrow"><span class="l">TOTAL</span><span class="v" id="tot">$0</span></div>
+    <div class="pays">
+      <button class="pay ef" onclick="openCash()">💵 Efectivo</button>
+      <button class="pay de" onclick="pay('debito')">💳 Débito</button>
+      <button class="pay cr" onclick="pay('credito')">💳 Crédito</button>
+      <button class="pay tr" onclick="pay('transferencia')">🔁 Transfer</button>
+    </div>
   </div>
 </div></div>
+
+<div class="mbg" id="cashbg">
+  <div class="cash">
+    <h3>💵 Pago en efectivo</h3>
+    <div class="cbar"><span>Total a pagar</span><span class="big" id="cash_total">$0</span></div>
+    <div class="lbl">RECIBÍ (cuánto entregó el cliente)</div>
+    <div class="disp z" id="cash_disp">$0</div>
+    <div class="quick">
+      <button onclick="exacto()">Exacto</button>
+      <button onclick="setr(200)">$200</button>
+      <button onclick="setr(500)">$500</button>
+      <button onclick="setr(1000)">$1000</button>
+    </div>
+    <div class="kp">
+      <button onclick="kd('1')">1</button><button onclick="kd('2')">2</button><button onclick="kd('3')">3</button>
+      <button onclick="kd('4')">4</button><button onclick="kd('5')">5</button><button onclick="kd('6')">6</button>
+      <button onclick="kd('7')">7</button><button onclick="kd('8')">8</button><button onclick="kd('9')">9</button>
+      <button onclick="kd('.')">.</button><button onclick="kd('0')">0</button><button onclick="kback()">⌫</button>
+    </div>
+    <div class="chg" id="cash_chg"><span>Cambio</span><span id="cash_chgv">$0</span></div>
+    <div class="cbtns">
+      <button class="can" onclick="closeCash()">Cancelar</button>
+      <button class="lim" onclick="REC='';drawCash()">Limpiar</button>
+      <button class="ok" id="cash_ok" onclick="pay('efectivo')" disabled>✓ Cobrar</button>
+    </div>
+  </div>
+</div>
+
 <script>
-var P={data}, CAT='', T=[];
+var P={data}, CAT='', T=[], REC='';
 var PALETTE=['#e8743b','#2a9fd6','#2fa84a','#8e5bd1','#e05297','#d6a300','#17a2b8','#c0392b','#1f7a37','#5a6b8c'];
 function colorFor(c){{var s=0;for(var i=0;i<c.length;i++)s=(s*31+c.charCodeAt(i))>>>0;return PALETTE[s%PALETTE.length];}}
+function total(){{return T.reduce(function(a,it){{return a+it.p*it.q}},0);}}
+function money(n){{return '$'+(Math.round(n*100)/100).toLocaleString('es-MX');}}
 function cats(){{var s=[...new Set(P.map(function(x){{return x.c}}))];
-  var h='<div class="cat'+(CAT===''?' on':'')+'" style="background:#143024" onclick="CAT=\\'\\';render()">Todos</div>';
-  s.forEach(function(c){{h+='<div class="cat'+(CAT===c?' on':'')+'" style="background:'+colorFor(c)+(CAT===c?'':';opacity:.85')+'" onclick="CAT=\\''+c+'\\';render()">'+c+'</div>'}});
+  var h='<div class="cat'+(CAT===''?' on':'')+'" style="background:#143024" onclick="CAT=\\'\\';render()">Todos ('+P.length+')</div>';
+  s.forEach(function(c){{var n=P.filter(function(x){{return x.c===c}}).length;
+    h+='<div class="cat" style="background:'+colorFor(c)+(CAT===c?'':';opacity:.82')+'" onclick="CAT=\\''+c+'\\';render()">'+c+' ('+n+')</div>'}});
   document.getElementById('cats').innerHTML=h;}}
 function render(){{
   cats();
   var q=(document.getElementById('search').value||'').toLowerCase();
   var list=P.filter(function(x){{return (!CAT||x.c===CAT)&&(!q||x.n.toLowerCase().indexOf(q)>=0)}});
   document.getElementById('grid').innerHTML=list.map(function(x){{
-    return '<div class="prod" style="background:'+colorFor(x.c)+'" onclick="add('+x.id+')"><b>'+x.n+'</b><span>$'+x.p+'</span></div>'}}).join('')||'<div class="empty">Sin resultados</div>';
+    return '<div class="prod" style="background:'+colorFor(x.c)+'" onclick="add('+x.id+')"><b>'+x.n+'</b><span>'+money(x.p)+'</span></div>'}}).join('')||'<div class="empty">Sin resultados</div>';
   var tk=document.getElementById('tk');
-  if(!T.length){{tk.innerHTML='<div class="empty">Toca productos para agregarlos.</div>';}}
-  else{{tk.innerHTML=T.map(function(it,i){{return '<div class="tk"><div>'+it.n+'<br><small style="color:#6a807c">$'+it.p+'</small></div>'+
-    '<div class="q"><button onclick="chg('+i+',-1)">−</button>'+it.q+'<button onclick="chg('+i+',1)">+</button>'+
-    '<button class="rm" onclick="chg('+i+',-99)">✕</button></div></div>'}}).join('');}}
-  document.getElementById('tot').textContent='$'+T.reduce(function(a,it){{return a+it.p*it.q}},0);
+  document.getElementById('ordtitle').textContent='Orden ('+T.length+')';
+  if(!T.length){{tk.innerHTML='<div class="empty">Toca un producto para agregarlo.</div>';}}
+  else{{tk.innerHTML=T.map(function(it,i){{return '<div class="tk"><div class="nm"><b>'+it.n+'</b><small>'+money(it.p)+' c/u</small></div>'+
+    '<div class="q"><button class="stp m" onclick="chg('+i+',-1)">−</button><span class="qn">'+it.q+'</span><button class="stp p" onclick="chg('+i+',1)">+</button></div>'+
+    '<span class="lt">'+money(it.p*it.q)+'</span><button class="rm" onclick="chg('+i+',-99)">✕</button></div>'}}).join('');}}
+  document.getElementById('tot').textContent=money(total());
+  document.querySelectorAll('.pay').forEach(function(b){{b.disabled=!T.length;}});
 }}
 function add(id){{var p=P.find(function(x){{return x.id===id}});var e=T.find(function(t){{return t.id===id}});
   if(e)e.q++;else T.push({{id:id,n:p.n,p:p.p,q:1}});render();}}
 function chg(i,d){{if(d===-99){{T.splice(i,1)}}else{{T[i].q+=d;if(T[i].q<=0)T.splice(i,1)}}render();}}
-async function cobrar(){{
+// ── Efectivo ──
+function openCash(){{if(!T.length)return;REC='';document.getElementById('cash_total').textContent=money(total());drawCash();document.getElementById('cashbg').classList.add('on');}}
+function closeCash(){{document.getElementById('cashbg').classList.remove('on');}}
+function kd(c){{if(c==='.'&&REC.indexOf('.')>=0)return;if(REC.length<9)REC+=c;drawCash();}}
+function kback(){{REC=REC.slice(0,-1);drawCash();}}
+function setr(v){{REC=String(v);drawCash();}}
+function exacto(){{REC=String(total());drawCash();}}
+function drawCash(){{
+  var d=document.getElementById('cash_disp');var r=parseFloat(REC||'0')||0;
+  d.textContent=money(r);d.classList.toggle('z',!REC);
+  var chg=r-total();var cv=document.getElementById('cash_chg');
+  document.getElementById('cash_chgv').textContent=money(Math.max(0,chg));
+  cv.classList.toggle('neg',chg<-0.001);
+  if(chg<-0.001){{cv.querySelector('span').textContent='Faltan';document.getElementById('cash_chgv').textContent=money(-chg);}}
+  else{{cv.querySelector('span').textContent='Cambio';}}
+  document.getElementById('cash_ok').disabled=(r+0.001<total());
+}}
+async function pay(forma){{
   if(!T.length)return;
-  var total=T.reduce(function(a,it){{return a+it.p*it.q}},0);
+  var tot=total();
+  var btns=document.querySelectorAll('.pay,.cbtns .ok');btns.forEach(function(b){{b.disabled=true;}});
   var r=await fetch('/api/panel/pos/vender',{{method:'POST',headers:{{'Content-Type':'application/json'}},
-    body:JSON.stringify({{items:T,total:total,forma:document.getElementById('forma').value}})}});
+    body:JSON.stringify({{items:T,total:tot,forma:forma}})}});
   var d=await r.json();
-  if(d.ok){{T=[];render();alert('✅ Venta cobrada: $'+Math.round(total));}}else{{alert('😕 '+(d.error||'Error'));}}
+  if(d.ok){{var extra='';if(forma==='efectivo'){{var chg=(parseFloat(REC||'0')||0)-tot;if(chg>0.001)extra='\\nCambio: '+money(chg);}}
+    T=[];REC='';closeCash();render();alert('✅ Venta cobrada: '+money(tot)+extra);}}
+  else{{alert('😕 '+(d.error||'Error'));render();}}
 }}
 render();
 </script>
