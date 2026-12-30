@@ -50,7 +50,12 @@ DEFAULT_PRODUCTS = [
 def ensure_tables():
     execute("""CREATE TABLE IF NOT EXISTS store_products (
         id SERIAL PRIMARY KEY, name TEXT, price NUMERIC(10,2) DEFAULT 0,
-        category TEXT, active BOOLEAN DEFAULT TRUE, created_at TIMESTAMP DEFAULT NOW())""")
+        category TEXT, stock NUMERIC(10,2) DEFAULT 0, active BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT NOW())""")
+    try:
+        execute("ALTER TABLE store_products ADD COLUMN IF NOT EXISTS stock NUMERIC(10,2) DEFAULT 0")
+    except Exception:
+        pass
     execute("""CREATE TABLE IF NOT EXISTS caja_sales (
         id SERIAL PRIMARY KEY, total NUMERIC(10,2) DEFAULT 0, forma_pago TEXT,
         source TEXT DEFAULT 'tienda', ref TEXT, vendedor TEXT, items_json TEXT,
@@ -141,7 +146,38 @@ def record_sale(total, forma, items, source="tienda", ref="", vendedor="caja"):
     except Exception as e:
         logger.error(f"record_sale failed: {e}")
         return {"ok": False, "error": "No se pudo guardar"}
+    # Descontar stock de los productos vendidos (solo los que traen id de producto)
+    for it in (items or []):
+        pid = it.get("id")
+        q = it.get("q") or 1
+        if pid:
+            try:
+                execute("UPDATE store_products SET stock = COALESCE(stock,0) - %s WHERE id=%s", [q, pid])
+            except Exception:
+                pass
     return {"ok": True}
+
+
+# ─── Inventario ───
+def add_stock(pid, qty):
+    """Entrada de mercancía (suma al stock)."""
+    try:
+        execute("UPDATE store_products SET stock = COALESCE(stock,0) + %s WHERE id=%s",
+                [float(qty), int(pid)])
+    except Exception as e:
+        logger.error(f"add_stock failed: {e}")
+
+
+def apply_conteo(counts: dict, by="panel"):
+    """counts = {product_id: contado}. Ajusta el stock al valor contado."""
+    n = 0
+    for pid, val in (counts or {}).items():
+        try:
+            execute("UPDATE store_products SET stock=%s WHERE id=%s", [float(val), int(pid)])
+            n += 1
+        except Exception:
+            pass
+    return n
 
 
 # ─── Corte ───
@@ -189,15 +225,15 @@ def _esc(s):
 
 
 _HEAD = """<style>
-:root{{--green:#2fa84a;--green-d:#1f7a37;--blue:#2a86aa;--ink:#143024;--muted:#6a807c;--line:#e8efec;--danger:#c0392b}}
-*{{box-sizing:border-box}} body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef4f1;color:var(--ink);margin:0;padding:0 0 40px;line-height:1.4}}
-header{{background:linear-gradient(130deg,#2fa84a,#2a86aa);color:#fff;padding:16px 20px;border-bottom:4px solid #c9a23c;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}}
-header h1{{margin:0;font-size:19px}} header a{{color:#fff;opacity:.92;font-size:14px;text-decoration:none;margin-right:12px}}
-.wrap{{max-width:980px;margin:0 auto;padding:0 16px}}
-.card{{background:#fff;border-radius:16px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:16px;margin:14px 0}}
-.aviso{{padding:12px 14px;border-radius:10px;margin:14px 0;font-weight:600}}
-.aviso.ok{{background:#e7f5ec;color:#1f7a37}}.aviso.err{{background:#fdecea;color:#c0392b}}
-.btn{{background:var(--green);color:#fff;border:0;border-radius:12px;padding:13px;font-size:16px;font-weight:800;cursor:pointer}}
+:root{--green:#2fa84a;--green-d:#1f7a37;--blue:#2a86aa;--ink:#143024;--muted:#6a807c;--line:#e8efec;--danger:#c0392b}
+*{box-sizing:border-box} body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#eef4f1;color:var(--ink);margin:0;padding:0 0 40px;line-height:1.4}
+header{background:linear-gradient(130deg,#2fa84a,#2a86aa);color:#fff;padding:16px 20px;border-bottom:4px solid #c9a23c;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+header h1{margin:0;font-size:19px} header a{color:#fff;opacity:.92;font-size:14px;text-decoration:none;margin-right:12px}
+.wrap{max-width:980px;margin:0 auto;padding:0 16px}
+.card{background:#fff;border-radius:16px;box-shadow:0 8px 28px rgba(20,48,36,.08);padding:16px;margin:14px 0}
+.aviso{padding:12px 14px;border-radius:10px;margin:14px 0;font-weight:600}
+.aviso.ok{background:#e7f5ec;color:#1f7a37}.aviso.err{background:#fdecea;color:#c0392b}
+.btn{background:var(--green);color:#fff;border:0;border-radius:12px;padding:13px;font-size:16px;font-weight:800;cursor:pointer}
 </style>"""
 
 
@@ -326,12 +362,73 @@ h2{{color:var(--green-d);font-size:16px;margin:0 0 6px}}
 </div></body></html>"""
 
 
+def conteo_html(msg="", ok=True):
+    prods = list_products()
+    # agrupar por categoría
+    by_cat = {}
+    for p in prods:
+        by_cat.setdefault(p.get("category") or "Otros", []).append(p)
+    aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+    blocks = ""
+    for cat, items in by_cat.items():
+        rows = ""
+        for p in items:
+            s = float(p.get("stock") or 0)
+            rows += (f'<tr><td>{_esc(p["name"])}</td>'
+                     f'<td class="r sys" data-id="{p["id"]}">{s:g}</td>'
+                     f'<td><input type="number" step="1" name="c_{p["id"]}" class="cnt" data-id="{p["id"]}" '
+                     f'data-sys="{s:g}" oninput="dif(this)" placeholder="—"></td>'
+                     f'<td class="r dd" id="d_{p["id"]}">—</td></tr>')
+        blocks += (f'<div class="card"><h2>{_esc(cat)} <span class="n">({len(items)})</span></h2>'
+                   f'<table><tr><th>Producto</th><th class="r">Sistema</th><th>Contado</th><th class="r">Dif.</th></tr>'
+                   f'{rows}</table></div>')
+    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1"><title>Conteo — MatchBot</title>{_HEAD}
+<style>
+table{{width:100%;border-collapse:collapse}} th,td{{padding:8px 6px;border-bottom:1px solid var(--line);font-size:14px;text-align:left}}
+th{{color:var(--muted);font-size:11px;text-transform:uppercase}} td.r{{text-align:right}}
+h2{{color:var(--green-d);font-size:15px;margin:0 0 6px}} h2 .n{{color:var(--muted);font-weight:400}}
+.cnt{{width:80px;padding:7px;border:1.5px solid var(--line);border-radius:8px;font-size:15px;text-align:right}}
+.dd.pos{{color:var(--green-d);font-weight:800}} .dd.neg{{color:var(--danger);font-weight:800}}
+.savebar{{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px;box-shadow:0 -4px 18px rgba(20,48,36,.08)}}
+.savebar .wrap{{padding:0 16px}}
+@media print{{header,.savebar,.cnt{{}} }}
+</style></head><body>
+<header class="noprint"><div><a href="/panel/productos">← Productos</a><a href="/panel/pos">🛒 Caja</a></div><h1>📋 Conteo físico</h1></header>
+<div class="wrap">{aviso}
+<p class="noprint" style="color:var(--muted);font-size:14px">Cuenta lo que tienes en bodega, escribe el <b>contado</b> y guarda: el sistema ajusta el stock. "Sistema" es lo que debería haber según ventas.</p>
+<form method="post" action="/api/panel/conteo" id="cf">
+{blocks}
+<div style="height:70px"></div>
+<div class="savebar"><div class="wrap" style="display:flex;gap:10px;max-width:980px;margin:0 auto">
+  <button type="button" class="btn" style="background:var(--blue);flex:0 0 auto" onclick="window.print()">🖨️ Imprimir hoja</button>
+  <button class="btn" style="flex:1">💾 Guardar conteo (ajustar stock)</button>
+</div></div>
+</form>
+</div>
+<script>
+function dif(inp){{
+  var sys=parseFloat(inp.dataset.sys||'0');var c=inp.value===''?null:parseFloat(inp.value);
+  var d=document.getElementById('d_'+inp.dataset.id);
+  if(c===null){{d.textContent='—';d.className='r dd';return;}}
+  var diff=c-sys;d.textContent=(diff>0?'+':'')+diff;d.className='r dd '+(diff<0?'neg':(diff>0?'pos':''));
+}}
+</script>
+</body></html>"""
+
+
 def productos_html(msg="", ok=True):
     prods = list_products()
     aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
     rows = "".join(
-        f'<div class="pr"><div><b>{_esc(p["name"])}</b> <span class="cat">{_esc(p.get("category") or "")}</span></div>'
-        f'<div class="pa">${float(p["price"]):.0f}'
+        f'<div class="pr"><div><b>{_esc(p["name"])}</b> <span class="cat">{_esc(p.get("category") or "")}</span>'
+        f'<div style="font-size:12px;color:var(--muted)">stock: {float(p.get("stock") or 0):g}</div></div>'
+        f'<div class="pa">'
+        f'<form method="post" action="/api/panel/productos/stock" style="display:inline;margin-right:6px">'
+        f'<input type="hidden" name="id" value="{p["id"]}">'
+        f'<input type="number" name="qty" placeholder="+entrada" style="width:80px;padding:6px;font-size:13px">'
+        f'<button class="x" style="color:var(--green-d)">➕</button></form>'
+        f'${float(p["price"]):.0f}'
         f'<form method="post" action="/api/panel/productos/borrar" style="display:inline" onsubmit="return confirm(\'¿Quitar?\')">'
         f'<input type="hidden" name="id" value="{p["id"]}"><button class="x">✕</button></form></div></div>'
         for p in prods)
@@ -344,7 +441,7 @@ label.fld{{display:block;font-size:12px;font-weight:700;color:var(--muted);margi
 input,textarea{{width:100%;font-size:16px;padding:11px;border:1.5px solid var(--line);border-radius:10px}}
 .two{{display:flex;gap:10px}}.two>div{{flex:1}}
 </style></head><body>
-<header><div><a href="/panel/pos">← Caja</a></div><h1>📦 Productos ({len(prods)})</h1></header>
+<header><div><a href="/panel/pos">← Caja</a><a href="/panel/conteo">📋 Conteo físico</a></div><h1>📦 Productos ({len(prods)})</h1></header>
 <div class="wrap">{aviso}
 <div class="card"><h3 style="margin:0 0 8px">➕ Agregar producto</h3>
   <form method="post" action="/api/panel/productos/add">

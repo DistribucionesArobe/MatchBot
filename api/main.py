@@ -2314,6 +2314,50 @@ async def panel_productos_del(request: Request):
     return RedirectResponse("/panel/productos?ok=1&msg=Producto quitado", status_code=302)
 
 
+@app.get("/panel/conteo", response_class=HTMLResponse)
+async def panel_conteo_page(request: Request):
+    from api import auth, caja
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    qs = request.query_params
+    return HTMLResponse(caja.conteo_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+
+
+@app.post("/api/panel/conteo")
+async def panel_conteo_save(request: Request):
+    from api import auth, caja
+    from fastapi.responses import RedirectResponse
+    user = auth.current_user(request)
+    if not user:
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    counts = {}
+    for k, v in f.items():
+        if k.startswith("c_") and str(v).strip() != "":
+            try:
+                counts[int(k[2:])] = float(v)
+            except ValueError:
+                pass
+    n = caja.apply_conteo(counts, by=(user.get("name") or user.get("sub") or "panel"))
+    return RedirectResponse(f"/panel/conteo?ok=1&msg=Conteo guardado · {n} productos ajustados", status_code=302)
+
+
+@app.post("/api/panel/productos/stock")
+async def panel_productos_stock(request: Request):
+    from api import auth, caja
+    from fastapi.responses import RedirectResponse
+    if not auth.current_user(request):
+        return RedirectResponse("/panel/login", status_code=302)
+    f = await request.form()
+    try:
+        caja.add_stock(int(f.get("id") or 0), float(f.get("qty") or 0))
+    except ValueError:
+        pass
+    return RedirectResponse("/panel/productos?ok=1&msg=Entrada registrada", status_code=302)
+
+
 @app.get("/panel/corte", response_class=HTMLResponse)
 async def panel_corte_page(request: Request):
     from api import auth, caja
