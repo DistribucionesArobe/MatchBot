@@ -790,6 +790,29 @@ section.visible { display:block; }
   </div>
 </div>
 
+<div id="cobromodal" class="modal-bg">
+  <div class="modal" style="width:420px">
+    <h3>💵 Cobrar reserva</h3>
+    <p class="modal-sub" id="co_info"></p>
+    <div id="co_estado" style="display:flex;justify-content:space-between;align-items:center;background:#f3f6fb;border-radius:9px;padding:9px 12px;font-weight:700;font-size:0.9rem;margin-bottom:10px">
+      <span>Total <b id="co_price">$0</b></span><span id="co_badge"></span>
+    </div>
+    <div id="co_lines"></div>
+    <button type="button" class="cancelbtn" style="width:100%;margin-top:6px" onclick="coAdd()">＋ Agregar jugador</button>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-weight:800">
+      <span>Capturado</span><span id="co_sum">$0</span>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;color:#6b7280;font-size:0.85rem">
+      <span id="co_falta_l">Falta</span><span id="co_falta">$0</span>
+    </div>
+    <div class="modal-btns">
+      <button type="button" class="cancelbtn" onclick="closeCobro()">Cerrar</button>
+      <button type="button" class="okbtn" id="co_save" style="background:#2563eb;color:#fff" onclick="coSave()">💾 Guardar cobro</button>
+    </div>
+    <p style="color:#6b7280;font-size:0.72rem;margin:8px 0 0">Cada jugador entra al Corte con su método. Se guarda todo de una sola vez.</p>
+  </div>
+</div>
+
 <script>
 var titles ={calendario:'📅 Calendario', reservas:'📋 Reservas', clientes:'👥 Clientes',
               premios:'🎟️ Premios', pagos:'💵 Pagos', reportes:'📊 Reportes',
@@ -870,7 +893,7 @@ function openDetail(bl){
   document.getElementById('dm_info').textContent = court + ' · ' + time +
     ' — arrastra el cuadro para cambiar hora o cancha';
   var cob = document.getElementById('dm_cobrar');
-  if (cob) cob.onclick = function(){ location.href = '/panel/cobrar/' + encodeURIComponent(bl.dataset.mid); };
+  if (cob) cob.onclick = function(){ openCobro(bl.dataset.mid); };
   var btn = document.getElementById('dm_cancel');
   btn.disabled = false; btn.textContent = '🗑️ Cancelar reserva';
   btn.onclick = function(){
@@ -889,6 +912,62 @@ function openDetail(bl){
         btn.disabled = false; btn.textContent = '🗑️ Cancelar reserva'; });
   };
   document.getElementById('detailmodal').style.display = 'flex';
+}
+
+// ── Cobro en la misma ventana ──
+var CO_MID='', CO_PRICE=0, CO_FORMAS=[['efectivo','Efectivo'],['debito','Débito'],['credito','Crédito'],['transferencia','Transfer'],['monedero','Monedero (saldo)']];
+function coMoney(n){ return '$'+(Math.round(n*100)/100).toLocaleString('es-MX'); }
+function closeCobro(){ document.getElementById('cobromodal').style.display='none'; }
+function coFormaSel(){ return '<select class="co_f" style="width:118px;flex:0 0 auto">'+CO_FORMAS.map(function(f){return '<option value="'+f[0]+'">'+f[1]+'</option>';}).join('')+'</select>'; }
+function coLineHtml(name, monto){
+  return '<div class="co_line" style="display:flex;gap:6px;align-items:center;margin-bottom:7px">'+
+    '<input class="co_n" value="'+(name||'')+'" placeholder="Jugador" style="flex:1;min-width:0">'+
+    '<input class="co_m" type="number" step="10" min="0" value="'+(monto||0)+'" style="width:76px" oninput="coCalc()">'+
+    coFormaSel()+
+    '<button type="button" onclick="this.parentElement.remove();coCalc()" style="background:none;border:0;color:#dc2626;font-size:1rem;cursor:pointer">✕</button></div>';
+}
+function coAdd(name, monto){ document.getElementById('co_lines').insertAdjacentHTML('beforeend', coLineHtml(name,monto)); coCalc(); }
+function coCalc(){
+  var sum=0; document.querySelectorAll('#co_lines .co_m').forEach(function(i){ sum+=parseFloat(i.value||'0')||0; });
+  document.getElementById('co_sum').textContent=coMoney(sum);
+  var falta=CO_PRICE-sum;
+  document.getElementById('co_falta_l').textContent = falta>=0 ? 'Falta' : 'Sobra';
+  document.getElementById('co_falta').textContent=coMoney(Math.abs(falta));
+  document.getElementById('co_falta').style.color = Math.abs(falta)<0.01 ? '#16a34a' : (falta>0?'#b45309':'#dc2626');
+}
+function openCobro(mid){
+  CO_MID=mid; closeDetail();
+  document.getElementById('co_lines').innerHTML='<div style="color:#6b7280;padding:8px">Cargando…</div>';
+  document.getElementById('cobromodal').style.display='flex';
+  fetch('/api/panel/cobro-estado/'+encodeURIComponent(mid)).then(function(r){return r.json();}).then(function(d){
+    if(!d.ok){ document.getElementById('co_lines').innerHTML='<div style="color:#dc2626">'+(d.error||'Error')+'</div>'; return; }
+    CO_PRICE=d.remaining>0 ? d.remaining : d.price;
+    document.getElementById('co_info').textContent=d.court+' · '+d.when;
+    document.getElementById('co_price').textContent=coMoney(d.price);
+    var badge=document.getElementById('co_badge');
+    if(d.fully_paid){ badge.innerHTML='<span style="background:#e7f6ec;color:#15803d;padding:3px 10px;border-radius:999px;font-size:.8rem">✅ Pagado</span>'; }
+    else { badge.innerHTML='<span style="background:#fff4e0;color:#9a6b00;padding:3px 10px;border-radius:999px;font-size:.8rem">Pendiente '+coMoney(d.remaining)+'</span>'; }
+    document.getElementById('co_lines').innerHTML='';
+    var players=d.players||[]; var n=players.length||1; var base=Math.floor((CO_PRICE/n));
+    players.forEach(function(nm,i){ var amt = i===n-1 ? (CO_PRICE-base*(n-1)) : base; coAdd(nm, amt); });
+    coCalc();
+  }).catch(function(){ document.getElementById('co_lines').innerHTML='<div style="color:#dc2626">Error de red</div>'; });
+}
+function coSave(){
+  var lines=[];
+  document.querySelectorAll('#co_lines .co_line').forEach(function(ln){
+    var m=parseFloat(ln.querySelector('.co_m').value||'0')||0;
+    if(m>0) lines.push({participante:(ln.querySelector('.co_n').value||'Jugador'), monto:m, forma:ln.querySelector('.co_f').value});
+  });
+  if(!lines.length){ toast('Captura al menos un pago', true); return; }
+  var btn=document.getElementById('co_save'); btn.disabled=true; btn.textContent='Guardando…';
+  fetch('/api/panel/cobrar/multi',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({match_id:CO_MID, lines:lines})})
+    .then(function(r){return r.json();}).then(function(d){
+      btn.disabled=false; btn.textContent='💾 Guardar cobro';
+      if(d.ok){ toast('✅ Cobro guardado'+(d.fully_paid?' (pagado completo)':'')); closeCobro(); setTimeout(function(){location.reload();},1200); }
+      else { toast('😕 '+(d.error||'Error'), true); }
+    }).catch(function(){ btn.disabled=false; btn.textContent='💾 Guardar cobro'; toast('😕 Error de red', true); });
 }
 
 document.getElementById('fab').addEventListener('click', function(){

@@ -137,6 +137,51 @@ async def cobrar_participante(match_id, participante, amount, forma, by="panel")
     return {"ok": True}
 
 
+def cobro_estado_json(match_id):
+    """Datos que necesita el modal de cobro en el calendario."""
+    st = booking_cobro_state(match_id)
+    if not st:
+        return None
+    court = (st.get("court") or "")
+    single = any(w in court.lower() for w in ("futbol", "fútbol", "salón", "salon"))
+    parts = st.get("participants") or []
+    titular = parts[0]["name"] if parts else (st.get("customer") or "Titular")
+    # Jugadores sugeridos: los que haya (titular + invitados), o 4 en pádel / 1 en futbol-salón
+    names = [p["name"] for p in parts]
+    if len(names) <= 1:
+        n = 1 if single else 4
+        names = [titular] + [f"Jugador {i}" for i in range(2, n + 1)]
+    loc = st.get("when")
+    return {"ok": True, "match_id": match_id, "court": court,
+            "price": st["price"], "paid_total": st["paid_total"],
+            "remaining": st["remaining"], "fully_paid": st["fully_paid"],
+            "titular": titular, "players": names,
+            "when": loc.strftime("%d/%m %H:%M") if loc else ""}
+
+
+async def cobrar_multi(match_id, lines, by="panel"):
+    """Registra varios pagos (uno por jugador) en un solo movimiento.
+    lines = [{participante, monto, forma}]. Evita el doble cobro: es un solo guardado."""
+    captured = 0
+    for ln in (lines or []):
+        try:
+            monto = float(ln.get("monto"))
+        except (TypeError, ValueError):
+            continue
+        if monto <= 0:
+            continue
+        res = await cobrar_participante(match_id, ln.get("participante") or "Jugador",
+                                        monto, ln.get("forma") or "efectivo", by)
+        if not res.get("ok"):
+            return res  # p.ej. saldo insuficiente en monedero
+        captured += 1
+    if not captured:
+        return {"ok": False, "error": "No capturaste ningún pago"}
+    st = booking_cobro_state(match_id)
+    return {"ok": True, "paid_total": st["paid_total"], "remaining": st["remaining"],
+            "fully_paid": st["fully_paid"], "price": st["price"]}
+
+
 def _forma_code(forma: str) -> str:
     """Convierte 'efectivo' → el código que espera el POS (de pos_formas)."""
     raw = st.get("pos_formas", "efectivo:01,debito:02,transferencia:03,credito:04")

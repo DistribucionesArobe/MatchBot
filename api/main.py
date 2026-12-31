@@ -2550,6 +2550,33 @@ async def panel_cobrar_todo(request: Request):
     return RedirectResponse(f"/panel/cobrar/{mid}?ok=0&msg={res.get('error','Error')}", status_code=302)
 
 
+@app.get("/api/panel/cobro-estado/{match_id}")
+async def panel_cobro_estado(match_id: str, request: Request):
+    from api import auth, pos
+    user = auth.current_user(request)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Sesión expirada"}, status_code=403)
+    data = pos.cobro_estado_json(match_id)
+    if not data:
+        return JSONResponse({"ok": False, "error": "Reserva no encontrada"}, status_code=404)
+    return JSONResponse(data)
+
+
+@app.post("/api/panel/cobrar/multi")
+async def panel_cobrar_multi(request: Request):
+    from api import auth, pos
+    user = auth.current_user(request)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Sesión expirada"}, status_code=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Datos inválidos"}, status_code=400)
+    res = await pos.cobrar_multi(body.get("match_id", ""), body.get("lines", []),
+                                 by=(user.get("name") or user.get("sub") or "panel"))
+    return JSONResponse(res)
+
+
 @app.get("/panel/salon", response_class=HTMLResponse)
 async def panel_salon_page(request: Request):
     from api import auth, salon, ui
