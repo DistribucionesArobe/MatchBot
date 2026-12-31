@@ -125,6 +125,28 @@ def debit(phone: str, amount: float, match_id: str = "",
     return balance(key)
 
 
+def recargas_hoy(offset_hours: int = -6) -> dict:
+    """Recargas de monedero hechas hoy (hora local del club).
+    'paid' = dinero real que recibió el club por esas recargas."""
+    now_local = datetime.utcnow() + timedelta(hours=offset_hours)
+    start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    start_utc = start_local - timedelta(hours=offset_hours)
+    try:
+        rows = execute("""SELECT COALESCE(SUM(paid),0) AS pagado,
+                                 COALESCE(SUM(amount),0) AS abonado,
+                                 COUNT(*) AS n
+                          FROM wallet_tx
+                          WHERE amount > 0 AND created_at >= %s""",
+                       [start_utc], fetch_one=True)
+        r = dict(rows) if rows else {}
+        return {"pagado": float(r.get("pagado") or 0),
+                "abonado": float(r.get("abonado") or 0),
+                "n": int(r.get("n") or 0)}
+    except Exception as e:
+        logger.error(f"recargas_hoy failed: {e}")
+        return {"pagado": 0.0, "abonado": 0.0, "n": 0}
+
+
 def try_pay(phone: str, price: float, match_id: str = "") -> dict | None:
     """Si el saldo alcanza, cobra automáticamente.
     Devuelve {'paid': price, 'remaining': saldo} o None si no alcanza."""

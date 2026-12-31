@@ -479,6 +479,26 @@ def corte_html(msg="", ok=True, corte=None):
                    f'<td class="r">${monto_mon:.0f}</td></tr>')
     srows = "".join(f'<tr><td>{SOURCE_LBL.get(k,k)}</td><td class="r">${v:.0f}</td></tr>' for k, v in bs.items()) \
         or '<tr><td colspan=2 class="muted">—</td></tr>'
+    # Recargas de monedero del día (dinero que SÍ entró por recargas) — solo en el corte abierto
+    rec_block = ""
+    if not corte:
+        try:
+            from api import wallet
+            rec = wallet.recargas_hoy(OFFSET)
+        except Exception:
+            rec = {"pagado": 0, "abonado": 0, "n": 0}
+        if rec.get("n"):
+            recibido_total = entro_caja + float(rec.get("pagado") or 0)
+            rec_block = (
+                '<h2 style="margin-top:16px">Recargas de monedero (hoy)</h2>'
+                '<table>'
+                f'<tr><td>💵 Dinero recibido por recargas<br><small class="muted">{rec["n"]} recarga(s)</small></td>'
+                f'<td class="r">${float(rec.get("pagado") or 0):.0f}</td></tr>'
+                f'<tr><td>Saldo abonado a clientes</td><td class="r muted">${float(rec.get("abonado") or 0):.0f}</td></tr>'
+                '</table>'
+                '<div class="gt" style="font-size:22px;margin-top:12px;background:#e7f5ec;border-radius:12px;padding:12px">'
+                f'💰 Dinero recibido hoy: ${recibido_total:.0f}'
+                '<div class="muted" style="font-size:12px;font-weight:400">ventas en caja (sin monedero) + recargas</div></div>')
     aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
     title = f"Corte #{corte['id']} (cerrado)" if corte else "Corte del día (abierto)"
     now = (datetime.utcnow() + timedelta(hours=OFFSET)).strftime("%d/%m/%Y %H:%M")
@@ -510,6 +530,7 @@ h2{{color:var(--green-d);font-size:16px;margin:0 0 6px}}
   <h2 style="margin-top:16px">Por origen</h2>
   <table>{srows}</table>
   <div class="muted" style="margin-top:8px">{tot.get('n',0)} movimientos</div>
+  {rec_block}
   {accion}
 </div>
 </div></body></html>"""
