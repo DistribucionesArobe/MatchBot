@@ -67,6 +67,15 @@ def ensure_tables():
     execute("""CREATE TABLE IF NOT EXISTS caja_cortes (
         id SERIAL PRIMARY KEY, opened_at TIMESTAMP, closed_at TIMESTAMP DEFAULT NOW(),
         closed_by TEXT, totals_json TEXT, total NUMERIC(10,2) DEFAULT 0)""")
+    for col, ddl in (("efectivo_esperado", "NUMERIC(10,2) DEFAULT 0"),
+                     ("efectivo_contado", "NUMERIC(10,2) DEFAULT 0"),
+                     ("diferencia", "NUMERIC(10,2) DEFAULT 0"),
+                     ("n_ventas", "INT DEFAULT 0"),
+                     ("notas", "TEXT")):
+        try:
+            execute(f"ALTER TABLE caja_cortes ADD COLUMN IF NOT EXISTS {col} {ddl}")
+        except Exception:
+            pass
     # Siembra el catálogo del club la primera vez (si está vacío)
     try:
         row = execute("SELECT COUNT(*) AS n FROM store_products", fetch_one=True)
@@ -210,18 +219,40 @@ def corte_totals(sales=None):
     return {"total": total, "by_forma": by_forma, "by_source": by_source, "n": len(sales)}
 
 
-def close_corte(by="caja"):
+def close_corte(by="caja", contado=None, notas=""):
     sales = open_sales()
     if not sales:
         return {"ok": False, "error": "No hay ventas abiertas para cortar"}
     tot = corte_totals(sales)
+    esperado = float(tot.get("by_forma", {}).get("efectivo", 0) or 0)
+    try:
+        contado_v = float(contado) if contado not in (None, "") else esperado
+    except (TypeError, ValueError):
+        contado_v = esperado
+    dif = round(contado_v - esperado, 2)
     opened = min((s["created_at"] for s in sales if s.get("created_at")), default=datetime.utcnow())
-    row = execute("""INSERT INTO caja_cortes (opened_at, closed_by, totals_json, total)
-                     VALUES (%s,%s,%s,%s) RETURNING id""",
-                  [opened, by, json.dumps(tot, ensure_ascii=False), tot["total"]], fetch_one=True)
+    row = execute("""INSERT INTO caja_cortes
+                     (opened_at, closed_by, totals_json, total, efectivo_esperado,
+                      efectivo_contado, diferencia, n_ventas, notas)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                  [opened, by, json.dumps(tot, ensure_ascii=False), tot["total"],
+                   esperado, contado_v, dif, tot["n"], (notas or "")[:500]], fetch_one=True)
     cid = row["id"] if row else None
     execute("UPDATE caja_sales SET corte_id=%s WHERE corte_id IS NULL", [cid])
-    return {"ok": True, "corte_id": cid, "totals": tot}
+    return {"ok": True, "corte_id": cid, "totals": tot, "diferencia": dif}
+
+
+def list_cortes(limit=15):
+    """Historial de cortes cerrados (más reciente primero)."""
+    try:
+        rows = execute("""SELECT id, closed_at, closed_by, total, efectivo_esperado,
+                                 efectivo_contado, diferencia, n_ventas
+                          FROM caja_cortes ORDER BY closed_at DESC LIMIT %s""",
+                       [limit], fetch_all=True) or []
+        return [dict(r) for r in rows]
+    except Exception as e:
+        logger.error(f"list_cortes failed: {e}")
+        return []
 
 
 def _esc(s):
@@ -241,82 +272,73 @@ header h1{margin:0;font-size:19px} header a{color:#fff;opacity:.92;font-size:14p
 </style>"""
 
 
-def pos_html(msg="", ok=True):
+POS_CSS = """
+:root{--danger:#c0392b;--green:#2fa84a;--green-d:#1f7a37}
+.muted{color:var(--muted)}
+.pos{display:grid;grid-template-columns:1fr 360px;gap:18px} @media(max-width:900px){.pos{grid-template-columns:1fr}}
+#search{width:100%;font-size:16px;padding:13px;border:1px solid var(--line);border-radius:10px;margin-bottom:12px}
+.cats{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.cat{border-radius:999px;padding:7px 14px;font-size:13px;font-weight:800;cursor:pointer;color:#fff;border:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.prod{border:0;border-radius:16px;padding:14px;cursor:pointer;text-align:left;color:#fff;
+  min-height:120px;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 4px 12px rgba(0,0,0,.14)}
+.prod:active{transform:scale(.96)} .prod b{font-size:14px;display:block;line-height:1.2;text-shadow:0 1px 2px rgba(0,0,0,.22)}
+.prod span{font-weight:800;font-size:22px;align-self:flex-end;text-shadow:0 1px 2px rgba(0,0,0,.22)}
+.ticket{position:sticky;top:80px;align-self:start}
+.ordhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.ordhead h3{margin:0;font-size:18px} .clr{color:var(--danger);font-size:13px;font-weight:700;cursor:pointer;background:none;border:0}
+.tk{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 0;border-top:1px solid var(--line)}
+.tk .nm{flex:1;min-width:0} .tk .nm b{font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk .nm small{color:var(--muted);font-size:12px}
+.tk .q{display:flex;align-items:center;gap:8px} .stp{width:34px;height:34px;border-radius:9px;border:0;font-weight:800;font-size:18px;cursor:pointer;color:#fff}
+.stp.m{background:#eef2f7;color:#334} .stp.p{background:var(--blue)}
+.tk .qn{min-width:18px;text-align:center;font-weight:800}
+.tk .lt{min-width:66px;text-align:right;font-weight:800;font-size:15px}
+.tk .rm{color:var(--danger);border:0;background:none;font-size:16px;cursor:pointer}
+.totrow{display:flex;justify-content:space-between;align-items:baseline;margin:10px 0 14px}
+.totrow .l{font-size:22px;font-weight:800} .totrow .v{font-size:30px;font-weight:800}
+.pays{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pay{border:0;border-radius:14px;padding:16px 10px;font-size:15px;font-weight:800;color:#fff;cursor:pointer;box-shadow:0 3px 8px rgba(0,0,0,.12)}
+.pay:active{transform:scale(.97)} .pay:disabled{opacity:.45;cursor:not-allowed}
+.pay.ef{background:#2fa84a} .pay.de{background:#2a86aa} .pay.cr{background:#8e5bd1} .pay.tr{background:#e07b2a}
+.empty{color:var(--muted);text-align:center;padding:24px;font-size:14px}
+.mbg{position:fixed;inset:0;background:rgba(10,24,18,.55);display:none;align-items:center;justify-content:center;z-index:80;padding:16px}
+.mbg.on{display:flex}
+.cash{background:#fff;border-radius:20px;max-width:430px;width:100%;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.cash h3{margin:0 0 14px;text-align:center;font-size:20px}
+.cbar{display:flex;justify-content:space-between;align-items:center;background:#f3f7f5;border-radius:12px;padding:12px 16px;font-weight:700}
+.cbar .big{font-size:22px;font-weight:800}
+.lbl{font-size:12px;font-weight:800;color:var(--muted);letter-spacing:.3px;margin:16px 0 6px}
+.disp{border:1.5px solid var(--line);border-radius:12px;padding:16px 18px;text-align:right;font-size:34px;font-weight:800;min-height:68px;color:#143024}
+.disp.z{color:#c3ccca}
+.quick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
+.quick button{background:#eef2f7;border:0;border-radius:10px;padding:11px 4px;font-weight:800;cursor:pointer;font-size:14px}
+.kp{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.kp button{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:16px;font-size:22px;font-weight:800;cursor:pointer}
+.kp button:active{background:#f0f4f2}
+.chg{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding:12px 16px;border-radius:12px;background:#e7f5ec;color:#1f7a37;font-weight:800;font-size:18px}
+.chg.neg{background:#fdecea;color:#c0392b}
+.cbtns{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:8px;margin-top:14px}
+.cbtns button{border:0;border-radius:12px;padding:14px;font-weight:800;cursor:pointer;font-size:15px}
+.cbtns .can{background:#eef2f7;color:#334} .cbtns .lim{background:#fdf3d6;color:#9a6b00}
+.cbtns .ok{background:#2fa84a;color:#fff} .cbtns .ok:disabled{opacity:.4;cursor:not-allowed}
+"""
+
+
+def pos_html(msg="", ok=True, is_admin=True, user="Admin"):
+    from api import ui
     prods = list_products()
-    cats = []
-    for p in prods:
-        c = p.get("category") or "Otros"
-        if c not in cats:
-            cats.append(c)
     data = json.dumps([{"id": p["id"], "n": p["name"], "p": float(p["price"] or 0),
                         "c": p.get("category") or "Otros"} for p in prods], ensure_ascii=False)
-    formas = "".join(f'<option value="{k}">{v}</option>' for k, v in FORMAS)
-    aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
-    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width, initial-scale=1"><title>Caja — MatchBot</title>{_HEAD}
-<style>
-.wrap{{max-width:1180px}}
-.pos{{display:grid;grid-template-columns:1fr 360px;gap:16px}} @media(max-width:900px){{.pos{{grid-template-columns:1fr}}}}
-#search{{width:100%;font-size:16px;padding:13px;border:1.5px solid var(--line);border-radius:12px;margin-bottom:10px}}
-.cats{{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}}
-.cat{{border-radius:999px;padding:7px 14px;font-size:13px;font-weight:800;cursor:pointer;color:#fff;border:0}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}}
-.prod{{border:0;border-radius:16px;padding:14px;cursor:pointer;text-align:left;color:#fff;
-  min-height:120px;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 4px 12px rgba(0,0,0,.14)}}
-.prod:active{{transform:scale(.96)}} .prod b{{font-size:14px;display:block;line-height:1.2;text-shadow:0 1px 2px rgba(0,0,0,.22)}}
-.prod span{{font-weight:800;font-size:22px;align-self:flex-end;text-shadow:0 1px 2px rgba(0,0,0,.22)}}
-/* Orden */
-.ticket{{position:sticky;top:12px;align-self:start;padding:18px}}
-.ordhead{{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}}
-.ordhead h3{{margin:0;font-size:18px}} .clr{{color:var(--danger);font-size:13px;font-weight:700;cursor:pointer;background:none;border:0}}
-.tk{{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 0;border-top:1px solid var(--line)}}
-.tk .nm{{flex:1;min-width:0}} .tk .nm b{{font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.tk .nm small{{color:var(--muted);font-size:12px}}
-.tk .q{{display:flex;align-items:center;gap:8px}} .stp{{width:34px;height:34px;border-radius:9px;border:0;font-weight:800;font-size:18px;cursor:pointer;color:#fff}}
-.stp.m{{background:#eef2f7;color:#334}} .stp.p{{background:var(--blue)}}
-.tk .qn{{min-width:18px;text-align:center;font-weight:800}}
-.tk .lt{{min-width:66px;text-align:right;font-weight:800;font-size:15px}}
-.tk .rm{{color:var(--danger);border:0;background:none;font-size:16px;cursor:pointer}}
-.sumrow{{display:flex;justify-content:space-between;color:var(--muted);font-size:14px;padding:3px 0;border-top:1px solid var(--line);margin-top:8px}}
-.totrow{{display:flex;justify-content:space-between;align-items:baseline;margin:8px 0 14px}}
-.totrow .l{{font-size:22px;font-weight:800}} .totrow .v{{font-size:30px;font-weight:800}}
-.pays{{display:grid;grid-template-columns:1fr 1fr;gap:10px}}
-.pay{{border:0;border-radius:14px;padding:16px 10px;font-size:15px;font-weight:800;color:#fff;cursor:pointer;box-shadow:0 3px 8px rgba(0,0,0,.12)}}
-.pay:active{{transform:scale(.97)}} .pay:disabled{{opacity:.45;cursor:not-allowed}}
-.pay.ef{{background:#2fa84a}} .pay.de{{background:#2a86aa}} .pay.cr{{background:#8e5bd1}} .pay.tr{{background:#e07b2a}}
-.empty{{color:var(--muted);text-align:center;padding:24px;font-size:14px}}
-/* Modal efectivo */
-.mbg{{position:fixed;inset:0;background:rgba(10,24,18,.55);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}}
-.mbg.on{{display:flex}}
-.cash{{background:#fff;border-radius:20px;max-width:430px;width:100%;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.3)}}
-.cash h3{{margin:0 0 14px;text-align:center;font-size:20px}}
-.cbar{{display:flex;justify-content:space-between;align-items:center;background:#f3f7f5;border-radius:12px;padding:12px 16px;font-weight:700}}
-.cbar .big{{font-size:22px;font-weight:800}}
-.lbl{{font-size:12px;font-weight:800;color:var(--muted);letter-spacing:.3px;margin:16px 0 6px}}
-.disp{{border:1.5px solid var(--line);border-radius:12px;padding:16px 18px;text-align:right;font-size:34px;font-weight:800;min-height:68px;color:#143024}}
-.disp.z{{color:#c3ccca}}
-.quick{{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}}
-.quick button{{background:#eef2f7;border:0;border-radius:10px;padding:11px 4px;font-weight:800;cursor:pointer;font-size:14px}}
-.kp{{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}}
-.kp button{{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:16px;font-size:22px;font-weight:800;cursor:pointer}}
-.kp button:active{{background:#f0f4f2}}
-.chg{{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding:12px 16px;border-radius:12px;background:#e7f5ec;color:#1f7a37;font-weight:800;font-size:18px}}
-.chg.neg{{background:#fdecea;color:#c0392b}}
-.cbtns{{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:8px;margin-top:14px}}
-.cbtns button{{border:0;border-radius:12px;padding:14px;font-weight:800;cursor:pointer;font-size:15px}}
-.cbtns .can{{background:#eef2f7;color:#334}} .cbtns .lim{{background:#fdf3d6;color:#9a6b00}}
-.cbtns .ok{{background:#2fa84a;color:#fff}} .cbtns .ok:disabled{{opacity:.4;cursor:not-allowed}}
-</style></head><body>
-<header><div><a href="/panel">← Panel</a><a href="/panel/corte">🧾 Corte del día</a><a href="/panel/productos">📦 Productos</a></div>
-<h1>🛒 Caja — Mostrador</h1></header>
-<div class="wrap">{aviso}
+    aviso = f'<div class="mb-aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+    body = f"""{aviso}
 <div class="pos">
-  <div class="card">
+  <div class="mb-card">
     <input id="search" placeholder="Buscar producto (opcional)…" oninput="render()">
     <div class="cats" id="cats"></div>
     <div class="grid" id="grid"></div>
   </div>
-  <div class="card ticket">
+  <div class="mb-card ticket">
     <div class="ordhead"><h3 id="ordtitle">Orden</h3><button class="clr" onclick="T=[];render()">Limpiar</button></div>
     <div id="tk"><div class="empty">Toca un producto para agregarlo.</div></div>
     <div class="totrow"><span class="l">TOTAL</span><span class="v" id="tot">$0</span></div>
@@ -328,7 +350,7 @@ def pos_html(msg="", ok=True):
     </div>
     <button class="pay mon" style="width:100%;margin-top:10px;background:#8e5bd1" onclick="openMon()">💰 Pagar con monedero (saldo)</button>
   </div>
-</div></div>
+</div>
 
 <div class="mbg" id="cashbg">
   <div class="cash">
@@ -372,16 +394,16 @@ def pos_html(msg="", ok=True):
     </div>
     <p class="muted" style="font-size:12px;text-align:center;margin:10px 0 0">El saldo ya fue pagado antes, así que esta venta <b>no suma efectivo</b> al corte; aparece aparte como "Monedero".</p>
   </div>
-</div>
+</div>"""
 
-<script>
+    js = f"""
 var P={data}, CAT='', T=[], REC='';
 var PALETTE=['#e8743b','#2a9fd6','#2fa84a','#8e5bd1','#e05297','#d6a300','#17a2b8','#c0392b','#1f7a37','#5a6b8c'];
 function colorFor(c){{var s=0;for(var i=0;i<c.length;i++)s=(s*31+c.charCodeAt(i))>>>0;return PALETTE[s%PALETTE.length];}}
 function total(){{return T.reduce(function(a,it){{return a+it.p*it.q}},0);}}
 function money(n){{return '$'+(Math.round(n*100)/100).toLocaleString('es-MX');}}
 function cats(){{var s=[...new Set(P.map(function(x){{return x.c}}))];
-  var h='<div class="cat'+(CAT===''?' on':'')+'" style="background:#143024" onclick="CAT=\\'\\';render()">Todos ('+P.length+')</div>';
+  var h='<div class="cat'+(CAT===''?' on':'')+'" style="background:#17223f" onclick="CAT=\\'\\';render()">Todos ('+P.length+')</div>';
   s.forEach(function(c){{var n=P.filter(function(x){{return x.c===c}}).length;
     h+='<div class="cat" style="background:'+colorFor(c)+(CAT===c?'':';opacity:.82')+'" onclick="CAT=\\''+c+'\\';render()">'+c+' ('+n+')</div>'}});
   document.getElementById('cats').innerHTML=h;}}
@@ -403,7 +425,6 @@ function render(){{
 function add(id){{var p=P.find(function(x){{return x.id===id}});var e=T.find(function(t){{return t.id===id}});
   if(e)e.q++;else T.push({{id:id,n:p.n,p:p.p,q:1}});render();}}
 function chg(i,d){{if(d===-99){{T.splice(i,1)}}else{{T[i].q+=d;if(T[i].q<=0)T.splice(i,1)}}render();}}
-// ── Efectivo ──
 function openCash(){{if(!T.length)return;REC='';document.getElementById('cash_total').textContent=money(total());drawCash();document.getElementById('cashbg').classList.add('on');}}
 function closeCash(){{document.getElementById('cashbg').classList.remove('on');}}
 function kd(c){{if(c==='.'&&REC.indexOf('.')>=0)return;if(REC.length<9)REC+=c;drawCash();}}
@@ -420,7 +441,6 @@ function drawCash(){{
   else{{cv.querySelector('span').textContent='Cambio';}}
   document.getElementById('cash_ok').disabled=(r+0.001<total());
 }}
-// ── Monedero ──
 var MONSALDO=null, monTimer=null;
 function openMon(){{if(!T.length)return;document.getElementById('mon_total').textContent=money(total());
   document.getElementById('mon_phone').value='';document.getElementById('mon_balv').textContent='—';
@@ -458,91 +478,156 @@ async function pay(forma){{
   else{{alert('😕 '+(d.error||'Error'));render();}}
 }}
 render();
-</script>
-</body></html>"""
+"""
+    return ui.shell(active="pos", title="Caja (mostrador)", subtitle="Toca un producto para agregarlo",
+                    body=body, extra_css=POS_CSS, extra_js=js, is_admin=is_admin, user=user)
 
 
-def corte_html(msg="", ok=True, corte=None):
+def corte_html(msg="", ok=True, corte=None, is_admin=True, user="Admin"):
+    from api import ui
     if corte:
         tot = corte.get("totals", {})
     else:
         tot = corte_totals()
     fp = tot.get("by_forma", {})
     bs = tot.get("by_source", {})
-    frows = "".join(f'<tr><td>{v}</td><td class="r">${fp.get(k,0):.0f}</td></tr>' for k, v in FORMAS)
+    total_vend = float(tot.get("total", 0) or 0)
+    efectivo = float(fp.get("efectivo", 0) or 0)
     monto_mon = float(fp.get(MONEDERO, 0) or 0)
-    entro_caja = tot.get("total", 0) - monto_mon  # lo que de verdad entró hoy (efec+tarjeta+transfer)
-    mon_row = ""
+    entro_caja = total_vend - monto_mon
+    hoy = (datetime.utcnow() + timedelta(hours=OFFSET)).strftime("%Y-%m-%d")
+    fecha_larga = (datetime.utcnow() + timedelta(hours=OFFSET)).strftime("%d/%m/%Y %H:%M")
+
+    # ── Desglose por forma de pago ──
+    def frow(lbl, val, sub=""):
+        s = f'<div class="mb-muted" style="font-size:12px">{sub}</div>' if sub else ""
+        return (f'<div class="mb-row"><div><b>{lbl}</b>{s}</div>'
+                f'<div class="b">${val:,.2f}</div></div>')
+    desglose = "".join(frow(v, float(fp.get(k, 0) or 0)) for k, v in FORMAS)
     if monto_mon > 0:
-        mon_row = (f'<tr style="background:#f6f1fb"><td>💰 {MONEDERO_LBL}<br>'
-                   f'<small class="muted">saldo ya pagado antes — no entró dinero hoy</small></td>'
-                   f'<td class="r">${monto_mon:.0f}</td></tr>')
-    srows = "".join(f'<tr><td>{SOURCE_LBL.get(k,k)}</td><td class="r">${v:.0f}</td></tr>' for k, v in bs.items()) \
-        or '<tr><td colspan=2 class="muted">—</td></tr>'
-    # Recargas de monedero del día (dinero que SÍ entró por recargas) — solo en el corte abierto
-    rec_block = ""
+        desglose += frow("💰 " + MONEDERO_LBL, monto_mon, "saldo ya pagado antes — no entró dinero hoy")
+    if not desglose:
+        desglose = '<div class="mb-muted">Sin pagos registrados.</div>'
+
+    # Recargas de monedero (dinero real recibido hoy) — solo corte abierto
+    rec = {"pagado": 0, "abonado": 0, "n": 0}
     if not corte:
         try:
             from api import wallet
             rec = wallet.recargas_hoy(OFFSET)
         except Exception:
-            rec = {"pagado": 0, "abonado": 0, "n": 0}
-        if rec.get("n"):
-            recibido_total = entro_caja + float(rec.get("pagado") or 0)
-            rec_block = (
-                '<h2 style="margin-top:16px">Recargas de monedero (hoy)</h2>'
-                '<table>'
-                f'<tr><td>💵 Dinero recibido por recargas<br><small class="muted">{rec["n"]} recarga(s)</small></td>'
-                f'<td class="r">${float(rec.get("pagado") or 0):.0f}</td></tr>'
-                f'<tr><td>Saldo abonado a clientes</td><td class="r muted">${float(rec.get("abonado") or 0):.0f}</td></tr>'
-                '</table>'
-                '<div class="gt" style="font-size:22px;margin-top:12px;background:#e7f5ec;border-radius:12px;padding:12px">'
-                f'💰 Dinero recibido hoy: ${recibido_total:.0f}'
-                '<div class="muted" style="font-size:12px;font-weight:400">ventas en caja (sin monedero) + recargas</div></div>')
-    aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
-    title = f"Corte #{corte['id']} (cerrado)" if corte else "Corte del día (abierto)"
-    now = (datetime.utcnow() + timedelta(hours=OFFSET)).strftime("%d/%m/%Y %H:%M")
-    accion = "" if corte else ('<form method="post" action="/api/panel/corte/cerrar" '
-        'onsubmit="return confirm(\'¿Cerrar el corte? Se congelan las ventas y sacas el PDF.\')">'
-        '<button class="btn" style="width:100%;margin-top:14px">🔒 Cerrar corte y generar PDF</button></form>')
-    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width, initial-scale=1"><title>Corte — MatchBot</title>{_HEAD}
-<style>
-table{{width:100%;border-collapse:collapse}} td{{padding:9px 6px;border-bottom:1px solid var(--line);font-size:15px}}
-td.r{{text-align:right;font-weight:800}} .muted{{color:var(--muted)}}
-.gt{{font-size:30px;font-weight:800;text-align:center;margin:8px 0;color:var(--green-d)}}
-h2{{color:var(--green-d);font-size:16px;margin:0 0 6px}}
-@media print{{header,.noprint{{display:none}} .card{{box-shadow:none;border:1px solid #ccc}}}}
-</style></head><body>
-<header class="noprint"><div><a href="/panel">← Panel</a><a href="/panel/pos">🛒 Caja</a></div><h1>🧾 Corte</h1></header>
-<div class="wrap">{aviso}
-<div class="card">
-  <div style="display:flex;justify-content:space-between;align-items:center">
-    <div><h2 style="font-size:18px">Club de Pádel Victoria · {title}</h2><div class="muted">{now}</div></div>
-    <button class="btn noprint" onclick="window.print()" style="background:var(--blue)">🖨️ Imprimir / PDF</button>
-  </div>
-  <div class="gt">Total vendido: ${tot.get('total',0):.0f}</div>
-  <h2>Por forma de pago</h2>
-  <table>{frows}{mon_row}
-    <tr style="border-top:2px solid var(--line)"><td><b>Total vendido</b></td><td class="r">${tot.get('total',0):.0f}</td></tr>
-    <tr style="background:#e7f5ec"><td><b>💵 Entró a caja hoy</b><br><small class="muted">efectivo + tarjeta + transferencia (sin monedero)</small></td><td class="r"><b>${entro_caja:.0f}</b></td></tr>
-  </table>
-  <h2 style="margin-top:16px">Por origen</h2>
-  <table>{srows}</table>
-  <div class="muted" style="margin-top:8px">{tot.get('n',0)} movimientos</div>
-  {rec_block}
-  {accion}
-</div>
-</div></body></html>"""
+            pass
+    rec_html = ""
+    if rec.get("n"):
+        recibido_total = entro_caja + float(rec.get("pagado") or 0)
+        rec_html = f"""<div class="mb-card">
+          <h2>Recargas de monedero (hoy)</h2>
+          {frow("💵 Dinero recibido por recargas", float(rec.get('pagado') or 0), f"{rec['n']} recarga(s)")}
+          {frow("Saldo abonado a clientes", float(rec.get('abonado') or 0))}
+          <div style="margin-top:12px;background:#e7f6ec;color:#15803d;border-radius:10px;padding:14px;font-weight:800;font-size:17px;display:flex;justify-content:space-between">
+            <span>💰 Dinero recibido hoy</span><span>${recibido_total:,.2f}</span></div>
+          <div class="mb-muted" style="font-size:12px;margin-top:4px">ventas en caja (sin monedero) + recargas</div>
+        </div>"""
+
+    # ── Historial de cortes ──
+    hist = list_cortes()
+    def difcell(d):
+        d = float(d or 0)
+        col = "#15803d" if abs(d) < 0.01 else ("#15803d" if d > 0 else "#dc2626")
+        sign = "+" if d >= 0 else "−"
+        return f'<span style="color:{col};font-weight:800">{sign}${abs(d):,.2f}</span>'
+    hrows = "".join(
+        f'<tr><td>{(c["closed_at"]+timedelta(hours=OFFSET)).strftime("%Y-%m-%d") if c.get("closed_at") else "—"}</td>'
+        f'<td>{_esc(c.get("closed_by") or "—")}</td>'
+        f'<td class="r">{int(c.get("n_ventas") or 0)}</td>'
+        f'<td class="r b">${float(c.get("total") or 0):,.2f}</td>'
+        f'<td class="r">${float(c.get("efectivo_esperado") or 0):,.2f}</td>'
+        f'<td class="r">${float(c.get("efectivo_contado") or 0):,.2f}</td>'
+        f'<td class="r">{difcell(c.get("diferencia"))}</td></tr>'
+        for c in hist) or '<tr><td colspan=7 class="mb-muted">Aún no hay cortes cerrados.</td></tr>'
+
+    aviso = f'<div class="mb-aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+
+    cerrar_card = f"""<div class="mb-card">
+      <h2>Cerrar caja</h2>
+      <div class="ch">Cuenta el efectivo físico en caja y captura el monto real. El sistema calcula la diferencia.</div>
+      <div style="background:#f3f6fb;border-radius:10px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center">
+        <div><b>Efectivo esperado</b><div class="mb-muted" style="font-size:12px">calculado de los pagos en efectivo del día</div></div>
+        <div class="b" style="font-size:18px">${efectivo:,.2f}</div>
+      </div>
+      <form method="post" action="/api/panel/corte/cerrar" onsubmit="return confirm('¿Cerrar caja? Se congelan las ventas del día.')">
+        <label class="mb-lbl">Efectivo contado en caja</label>
+        <input class="mb-in" type="number" step="0.01" name="contado" id="contado" value="{efectivo:.2f}" oninput="calcDif()" style="font-size:22px;font-weight:800">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 2px">
+          <b style="font-size:16px">Diferencia</b>
+          <b id="difv" style="font-size:18px;color:#15803d">+$0.00</b>
+        </div>
+        <label class="mb-lbl">Notas (opcional)</label>
+        <input class="mb-in" name="notas" placeholder="Cualquier observación del día…">
+        <button class="mb-btn block" style="margin-top:14px">🔒 Cerrar caja</button>
+      </form>
+    </div>"""
+
+    ventas_card = f"""<div class="mb-card">
+      <h2>Ventas de hoy ({hoy})</h2>
+      <div style="height:8px"></div>
+      <div class="mb-row"><div>Documentos</div><div class="b">{int(tot.get('n',0))}</div></div>
+      <div class="mb-row"><div>Total vendido</div><div class="b" style="font-size:18px">${total_vend:,.2f}</div></div>
+      <div class="mb-row"><div>💵 Entró a caja hoy<div class="mb-muted" style="font-size:12px">efectivo + tarjeta + transferencia (sin monedero)</div></div><div class="b" style="color:#15803d">${entro_caja:,.2f}</div></div>
+      <h2 style="margin-top:18px;font-size:15px">Desglose por forma de pago</h2>
+      {desglose}
+    </div>"""
+
+    body = f"""{aviso}
+    <div class="mb-grid2">
+      {ventas_card}
+      {cerrar_card}
+    </div>
+    {rec_html}
+    <div class="mb-card">
+      <h2>Historial de cortes</h2>
+      <div style="overflow-x:auto"><table class="mb-tbl">
+        <tr><th>Fecha</th><th>Cajero</th><th class="r"># Ventas</th><th class="r">Total</th>
+            <th class="r">Efectivo esp.</th><th class="r">Real</th><th class="r">Diferencia</th></tr>
+        {hrows}
+      </table></div>
+    </div>"""
+
+    actions = ('<a class="mb-btn ghost" href="/panel/corte/export">⬇️ Exportar</a>'
+               '<button class="mb-btn ghost" onclick="window.print()">🖨️ PDF</button>')
+    js = f"""
+    var EFE={efectivo:.2f};
+    function calcDif(){{
+      var c=parseFloat(document.getElementById('contado').value||'0')||0;
+      var d=c-EFE;var el=document.getElementById('difv');
+      el.textContent=(d>=0?'+':'−')+'$'+Math.abs(d).toLocaleString('es-MX',{{minimumFractionDigits:2,maximumFractionDigits:2}});
+      el.style.color=Math.abs(d)<0.01?'#15803d':(d>0?'#15803d':'#dc2626');
+    }}
+    calcDif();
+    """
+    return ui.shell(active="corte", title="Corte de caja",
+                    subtitle="Cierre del día y desglose por forma de pago",
+                    body=body, actions=actions, is_admin=is_admin, user=user,
+                    date_str=fecha_larga, extra_js=js)
 
 
-def conteo_html(msg="", ok=True):
+CONTEO_CSS = """
+:root{--danger:#c0392b;--green-d:#15803d}
+.ct-tbl{width:100%;border-collapse:collapse} .ct-tbl th,.ct-tbl td{padding:9px 8px;border-bottom:1px solid var(--line);font-size:14px;text-align:left}
+.ct-tbl th{color:var(--muted);font-size:11px;text-transform:uppercase} .ct-tbl td.r{text-align:right}
+.cnt{width:84px;padding:8px;border:1px solid var(--line);border-radius:8px;font-size:15px;text-align:right}
+.dd.pos{color:var(--green-d);font-weight:800} .dd.neg{color:var(--danger);font-weight:800}
+.savebar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 0;margin-top:10px;display:flex;gap:10px}
+"""
+
+
+def conteo_html(msg="", ok=True, is_admin=True, user="Admin"):
+    from api import ui
     prods = list_products()
-    # agrupar por categoría
     by_cat = {}
     for p in prods:
         by_cat.setdefault(p.get("category") or "Otros", []).append(p)
-    aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+    aviso = f'<div class="mb-aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
     blocks = ""
     for cat, items in by_cat.items():
         rows = ""
@@ -553,87 +638,78 @@ def conteo_html(msg="", ok=True):
                      f'<td><input type="number" step="1" name="c_{p["id"]}" class="cnt" data-id="{p["id"]}" '
                      f'data-sys="{s:g}" oninput="dif(this)" placeholder="—"></td>'
                      f'<td class="r dd" id="d_{p["id"]}">—</td></tr>')
-        blocks += (f'<div class="card"><h2>{_esc(cat)} <span class="n">({len(items)})</span></h2>'
-                   f'<table><tr><th>Producto</th><th class="r">Sistema</th><th>Contado</th><th class="r">Dif.</th></tr>'
-                   f'{rows}</table></div>')
-    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width, initial-scale=1"><title>Conteo — MatchBot</title>{_HEAD}
-<style>
-table{{width:100%;border-collapse:collapse}} th,td{{padding:8px 6px;border-bottom:1px solid var(--line);font-size:14px;text-align:left}}
-th{{color:var(--muted);font-size:11px;text-transform:uppercase}} td.r{{text-align:right}}
-h2{{color:var(--green-d);font-size:15px;margin:0 0 6px}} h2 .n{{color:var(--muted);font-weight:400}}
-.cnt{{width:80px;padding:7px;border:1.5px solid var(--line);border-radius:8px;font-size:15px;text-align:right}}
-.dd.pos{{color:var(--green-d);font-weight:800}} .dd.neg{{color:var(--danger);font-weight:800}}
-.savebar{{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px;box-shadow:0 -4px 18px rgba(20,48,36,.08)}}
-.savebar .wrap{{padding:0 16px}}
-@media print{{header,.savebar,.cnt{{}} }}
-</style></head><body>
-<header class="noprint"><div><a href="/panel/productos">← Productos</a><a href="/panel/pos">🛒 Caja</a></div><h1>📋 Conteo físico</h1></header>
-<div class="wrap">{aviso}
-<p class="noprint" style="color:var(--muted);font-size:14px">Cuenta lo que tienes en bodega, escribe el <b>contado</b> y guarda: el sistema ajusta el stock. "Sistema" es lo que debería haber según ventas.</p>
+        blocks += (f'<div class="mb-card"><h2>{_esc(cat)} <span class="mb-muted" style="font-weight:400">({len(items)})</span></h2>'
+                   f'<div style="overflow-x:auto"><table class="ct-tbl"><tr><th>Producto</th><th class="r">Sistema</th><th>Contado</th><th class="r">Dif.</th></tr>'
+                   f'{rows}</table></div></div>')
+    body = f"""{aviso}
+<div class="mb-card" style="padding:14px 18px"><div class="mb-muted">Cuenta lo que tienes en bodega, escribe el <b>contado</b> y guarda: el sistema ajusta el stock. "Sistema" es lo que debería haber según ventas.</div></div>
 <form method="post" action="/api/panel/conteo" id="cf">
 {blocks}
-<div style="height:70px"></div>
-<div class="savebar"><div class="wrap" style="display:flex;gap:10px;max-width:980px;margin:0 auto">
-  <button type="button" class="btn" style="background:var(--blue);flex:0 0 auto" onclick="window.print()">🖨️ Imprimir hoja</button>
-  <button class="btn" style="flex:1">💾 Guardar conteo (ajustar stock)</button>
-</div></div>
-</form>
+<div class="savebar">
+  <button type="button" class="mb-btn ghost" onclick="window.print()">🖨️ Imprimir hoja</button>
+  <button class="mb-btn" style="flex:1">💾 Guardar conteo (ajustar stock)</button>
 </div>
-<script>
-function dif(inp){{
+</form>"""
+    js = """
+function dif(inp){
   var sys=parseFloat(inp.dataset.sys||'0');var c=inp.value===''?null:parseFloat(inp.value);
   var d=document.getElementById('d_'+inp.dataset.id);
-  if(c===null){{d.textContent='—';d.className='r dd';return;}}
+  if(c===null){d.textContent='—';d.className='r dd';return;}
   var diff=c-sys;d.textContent=(diff>0?'+':'')+diff;d.className='r dd '+(diff<0?'neg':(diff>0?'pos':''));
-}}
-</script>
-</body></html>"""
+}
+"""
+    return ui.shell(active="conteo", title="Conteo físico",
+                    subtitle="Inventario: sistema vs contado", body=body,
+                    extra_css=CONTEO_CSS, extra_js=js, is_admin=is_admin, user=user)
 
 
-def productos_html(msg="", ok=True):
+PROD_CSS = """
+:root{--danger:#c0392b;--green-d:#15803d}
+.pr{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-top:1px solid var(--line)}
+.pr:first-of-type{border-top:0} .cat{font-size:11px;font-weight:800;color:var(--blue);background:#eaf1fb;padding:2px 8px;border-radius:6px}
+.pa{display:flex;align-items:center;gap:8px;font-weight:800} .x{background:none;border:0;color:var(--danger);font-size:16px;cursor:pointer}
+label.fld{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:10px 0 4px;text-transform:uppercase}
+.pform input,.pform textarea{width:100%;font-size:16px;padding:11px;border:1px solid var(--line);border-radius:10px}
+.two{display:flex;gap:10px}.two>div{flex:1}
+"""
+
+
+def productos_html(msg="", ok=True, is_admin=True, user="Admin"):
+    from api import ui
     prods = list_products()
-    aviso = f'<div class="aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
+    aviso = f'<div class="mb-aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
     rows = "".join(
         f'<div class="pr"><div><b>{_esc(p["name"])}</b> <span class="cat">{_esc(p.get("category") or "")}</span>'
         f'<div style="font-size:12px;color:var(--muted)">stock: {float(p.get("stock") or 0):g}</div></div>'
         f'<div class="pa">'
         f'<form method="post" action="/api/panel/productos/stock" style="display:inline;margin-right:6px">'
         f'<input type="hidden" name="id" value="{p["id"]}">'
-        f'<input type="number" name="qty" placeholder="+entrada" style="width:80px;padding:6px;font-size:13px">'
+        f'<input type="number" name="qty" placeholder="+entrada" style="width:80px;padding:6px;font-size:13px;border:1px solid var(--line);border-radius:7px">'
         f'<button class="x" style="color:var(--green-d)">➕</button></form>'
         f'${float(p["price"]):.0f}'
         f'<form method="post" action="/api/panel/productos/borrar" style="display:inline" onsubmit="return confirm(\'¿Quitar?\')">'
         f'<input type="hidden" name="id" value="{p["id"]}"><button class="x">✕</button></form></div></div>'
         for p in prods)
-    return f"""<!doctype html><html lang=es><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width, initial-scale=1"><title>Productos — MatchBot</title>{_HEAD}
-<style>.pr{{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line)}}
-.pr:first-of-type{{border-top:0}} .cat{{font-size:11px;font-weight:800;color:var(--blue);background:#eaf2f7;padding:2px 7px;border-radius:6px}}
-.pa{{display:flex;align-items:center;gap:8px;font-weight:800}} .x{{background:none;border:0;color:var(--danger);font-size:16px;cursor:pointer}}
-label.fld{{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:10px 0 4px;text-transform:uppercase}}
-input,textarea{{width:100%;font-size:16px;padding:11px;border:1.5px solid var(--line);border-radius:10px}}
-.two{{display:flex;gap:10px}}.two>div{{flex:1}}
-</style></head><body>
-<header><div><a href="/panel/pos">← Caja</a><a href="/panel/conteo">📋 Conteo físico</a></div><h1>📦 Productos ({len(prods)})</h1></header>
-<div class="wrap">{aviso}
-<div class="card"><h3 style="margin:0 0 8px">➕ Agregar producto</h3>
+    body = f"""{aviso}
+<div class="mb-card pform"><h2>➕ Agregar producto</h2>
   <form method="post" action="/api/panel/productos/add">
     <div class="two"><div><label class="fld">Nombre</label><input name="name" required></div>
     <div><label class="fld">Precio</label><input type="number" name="price" step="5" min="0" required></div>
     <div><label class="fld">Categoría</label><input name="category" placeholder="Bebida, Palas…"></div></div>
-    <button class="btn" style="width:100%;margin-top:12px">Guardar</button>
+    <button class="mb-btn block" style="margin-top:12px">Guardar</button>
   </form>
-  <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:800;color:var(--green-d)">Importar lista (pegar)</summary>
+  <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:800;color:var(--blue)">Importar lista (pegar)</summary>
     <form method="post" action="/api/panel/productos/bulk">
       <label class="fld">Una por línea: Nombre, Precio, Categoría</label>
       <textarea name="texto" rows="6" placeholder="Coca 600ml, 30, Bebida"></textarea>
-      <button class="btn" style="width:100%;margin-top:8px">Importar</button>
+      <button class="mb-btn block" style="margin-top:8px">Importar</button>
     </form>
   </details>
 </div>
-<div class="card"><h3 style="margin:0 0 6px">Catálogo</h3>{rows or '<div style="color:#6a807c;text-align:center;padding:16px">Sin productos.</div>'}</div>
-</div></body></html>"""
+<div class="mb-card"><h2>Catálogo ({len(prods)})</h2>{rows or '<div class="mb-muted" style="text-align:center;padding:16px">Sin productos.</div>'}</div>"""
+    return ui.shell(active="productos", title="Catálogo productos",
+                    subtitle="Alta, precios, entradas de stock", body=body,
+                    extra_css=PROD_CSS, is_admin=is_admin, user=user)
 
 
 def get_corte(cid):

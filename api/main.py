@@ -2249,7 +2249,9 @@ async def panel_pos_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
-    return HTMLResponse(caja.pos_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+    return HTMLResponse(caja.pos_html(qs.get("msg", ""), qs.get("ok", "1") == "1",
+                                      is_admin=(user.get("role") == "superadmin"),
+                                      user=user.get("name") or "Admin"))
 
 
 @app.get("/api/panel/wallet/saldo")
@@ -2312,7 +2314,9 @@ async def panel_productos_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
-    return HTMLResponse(caja.productos_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+    return HTMLResponse(caja.productos_html(qs.get("msg", ""), qs.get("ok", "1") == "1",
+                                            is_admin=(user.get("role") == "superadmin"),
+                                            user=user.get("name") or "Admin"))
 
 
 @app.post("/api/panel/productos/add")
@@ -2359,7 +2363,9 @@ async def panel_conteo_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
-    return HTMLResponse(caja.conteo_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+    return HTMLResponse(caja.conteo_html(qs.get("msg", ""), qs.get("ok", "1") == "1",
+                                         is_admin=(user.get("role") == "superadmin"),
+                                         user=user.get("name") or "Admin"))
 
 
 @app.post("/api/panel/conteo")
@@ -2409,7 +2415,9 @@ async def panel_corte_page(request: Request):
             corte = caja.get_corte(int(qs.get("corte")))
         except ValueError:
             corte = None
-    return HTMLResponse(caja.corte_html(qs.get("msg", ""), qs.get("ok", "1") == "1", corte))
+    is_admin = (user.get("role") == "superadmin")
+    return HTMLResponse(caja.corte_html(qs.get("msg", ""), qs.get("ok", "1") == "1", corte,
+                                        is_admin=is_admin, user=user.get("name") or "Admin"))
 
 
 @app.post("/api/panel/corte/cerrar")
@@ -2419,10 +2427,47 @@ async def panel_corte_cerrar(request: Request):
     user = auth.current_user(request)
     if not user:
         return RedirectResponse("/panel/login", status_code=302)
-    res = caja.close_corte(by=(user.get("name") or user.get("sub") or "caja"))
+    f = await request.form()
+    res = caja.close_corte(by=(user.get("name") or user.get("sub") or "caja"),
+                           contado=f.get("contado"), notas=f.get("notas", ""))
     if res.get("ok"):
         return RedirectResponse(f"/panel/corte?corte={res['corte_id']}&ok=1&msg=Corte cerrado", status_code=302)
     return RedirectResponse(f"/panel/corte?ok=0&msg={res.get('error','Error')}", status_code=302)
+
+
+@app.get("/panel/corte/export")
+async def panel_corte_export(request: Request):
+    from api import auth, caja
+    user = auth.current_user(request)
+    if not user:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel/login", status_code=302)
+    import csv, io
+    from fastapi.responses import StreamingResponse
+    tot = caja.corte_totals()
+    fp = tot.get("by_forma", {})
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Corte de caja — Club de Pádel Victoria"])
+    w.writerow(["Total vendido", tot.get("total", 0)])
+    w.writerow(["Movimientos", tot.get("n", 0)])
+    w.writerow([])
+    w.writerow(["Forma de pago", "Monto"])
+    for k, v in caja.FORMAS:
+        w.writerow([v, float(fp.get(k, 0) or 0)])
+    w.writerow([caja.MONEDERO_LBL, float(fp.get(caja.MONEDERO, 0) or 0)])
+    w.writerow([])
+    w.writerow(["Historial de cortes"])
+    w.writerow(["Fecha", "Cajero", "# Ventas", "Total", "Efectivo esperado", "Real", "Diferencia"])
+    for c in caja.list_cortes(50):
+        fecha = c.get("closed_at")
+        w.writerow([fecha.strftime("%Y-%m-%d %H:%M") if fecha else "",
+                    c.get("closed_by", ""), c.get("n_ventas", 0), float(c.get("total") or 0),
+                    float(c.get("efectivo_esperado") or 0), float(c.get("efectivo_contado") or 0),
+                    float(c.get("diferencia") or 0)])
+    buf.seek(0)
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": "attachment; filename=corte_caja.csv"})
 
 
 @app.get("/panel/caja", response_class=HTMLResponse)
