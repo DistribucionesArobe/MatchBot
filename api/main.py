@@ -3425,6 +3425,9 @@ async def bot_stats():
     return HTMLResponse(content=html)
 
 
+BUILD = "2026-12-31-rol-cajero"
+
+
 @app.get("/health")
 async def health():
-    return {"status": "ok", "app": "MatchBot", "version": "1.0.0"}
+    return {"status": "ok", "app": "MatchBot", "version": "1.0.0", "build": BUILD}

@@ -1493,7 +1493,8 @@ async def render_panel(playtomic, date_str: str = None, user: dict = None) -> st
         nav_main = "".join(h for h, k in _all_main if k in CAJA_OK)
     else:
         nav_main = "".join(h for h, k in _all_main)
-    nav_usuarios = ('<a class="nav-item" href="/panel/config">⚙️ Configuración</a>'
+    nav_usuarios = ('<div class="nav-sec">ADMIN</div>'
+                    '<a class="nav-item" href="/panel/config">⚙️ Configuración</a>'
                     '<a class="nav-item" href="/panel/usuarios">👤 Usuarios</a>'
                     if is_super else "")
     userchip = ""
