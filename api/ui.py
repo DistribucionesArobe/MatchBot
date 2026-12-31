@@ -16,7 +16,6 @@ Uso:
 NAV = [
     ("calendario", "📅", "Calendario", "/panel", ""),
     ("pos", "🛒", "Caja (mostrador)", "/panel/pos", "VENTAS"),
-    ("caja", "💵", "Por cobrar", "/panel/caja", "VENTAS"),
     ("corte", "💲", "Corte de caja", "/panel/corte", "VENTAS"),
     ("monederos", "💰", "Monederos", "/panel/monederos", "VENTAS"),
     ("productos", "📦", "Catálogo productos", "/panel/productos", "INVENTARIO"),
@@ -111,6 +110,27 @@ a{color:inherit;text-decoration:none}
 
 def _esc(s):
     return (str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def reskin(active, title, legacy_html, subtitle="", is_admin=False,
+           user="Admin", actions="", biz="Club Pádel Victoria", role="Staff", date_str=""):
+    """Envuelve una página 'legacy' (con su propio <header> verde) en el shell azul.
+    Extrae su <style> y su <body>, quita el header viejo y lo mete en la barra lateral."""
+    import re
+    styles = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", legacy_html, re.S))
+    # Quitar reglas que chocan con el shell (body, header, .wrap)
+    for sel in (r"body", r"header\s+h1", r"header\s+a", r"header"):
+        styles = re.sub(sel + r"\s*\{[^{}]*\}", "", styles)
+    styles = re.sub(r"\.wrap\s*\{[^{}]*\}", ".wrap{width:100%}", styles)
+    m = re.search(r"<body[^>]*>(.*)</body>", legacy_html, re.S)
+    inner = m.group(1) if m else legacy_html
+    inner = re.sub(r"<header.*?</header>", "", inner, flags=re.S)
+    # Separar <script> para pasarlos como extra_js
+    scripts = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", inner, re.S))
+    inner = re.sub(r"<script[^>]*>.*?</script>", "", inner, flags=re.S)
+    return shell(active=active, title=title, subtitle=subtitle, body=inner,
+                 actions=actions, is_admin=is_admin, user=user, biz=biz, role=role,
+                 extra_css=styles, extra_js=scripts, date_str=date_str)
 
 
 def shell(active="", title="", subtitle="", body="", actions="",

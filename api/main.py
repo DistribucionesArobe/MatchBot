@@ -2232,13 +2232,15 @@ async def panel_recurrente_cancel(request: Request):
 
 @app.get("/panel/monederos", response_class=HTMLResponse)
 async def panel_monederos_page(request: Request):
-    from api import auth, wallet
+    from api import auth, wallet, ui
     user = auth.current_user(request)
     if not user:
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
-    return HTMLResponse(wallet.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+    page = wallet.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1")
+    return HTMLResponse(ui.reskin("monederos", "Monederos", page, subtitle="Saldos, recargas y vencimientos",
+                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin"))
 
 
 @app.get("/panel/pos", response_class=HTMLResponse)
@@ -2550,13 +2552,15 @@ async def panel_cobrar_todo(request: Request):
 
 @app.get("/panel/salon", response_class=HTMLResponse)
 async def panel_salon_page(request: Request):
-    from api import auth, salon
+    from api import auth, salon, ui
     user = auth.current_user(request)
     if not user:
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
-    return HTMLResponse(salon.panel_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+    page = salon.panel_html(qs.get("msg", ""), qs.get("ok", "1") == "1")
+    return HTMLResponse(ui.reskin("salon", "Salón / clases", page, subtitle="Profesores, alumnos y cobros",
+                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin"))
 
 
 @app.post("/api/panel/salon/maestro")
@@ -2684,7 +2688,10 @@ async def panel_usuarios_page(request: Request):
         return HTMLResponse("<h3>❌ Solo el super admin.</h3><a href='/panel'>← Volver</a>",
                             status_code=403)
     qs = request.query_params
-    return HTMLResponse(panel.usuarios_page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+    from api import ui
+    page = panel.usuarios_page_html(qs.get("msg", ""), qs.get("ok", "1") == "1")
+    return HTMLResponse(ui.reskin("usuarios", "Usuarios", page, subtitle="Altas, roles y accesos del panel",
+                                  is_admin=True, user=user.get("name") or "Admin"))
 
 
 @app.get("/panel/config", response_class=HTMLResponse)
@@ -2697,18 +2704,23 @@ async def panel_config_page(request: Request):
     if user.get("role") != "superadmin":
         return HTMLResponse("<h3>❌ Solo el super admin.</h3><a href='/panel'>← Volver</a>",
                             status_code=403)
-    return HTMLResponse(panel.config_page_html())
+    from api import ui
+    return HTMLResponse(ui.reskin("config", "Configuración", panel.config_page_html(),
+                                  subtitle="Horarios, canchas, paquetes y POS",
+                                  is_admin=True, user=user.get("name") or "Admin"))
 
 
 @app.get("/panel/precios", response_class=HTMLResponse)
 async def panel_precios_page(request: Request):
-    from api import auth, pricing
+    from api import auth, pricing, ui
     user = auth.current_user(request)
     if not user:
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
-    return HTMLResponse(pricing.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+    page = pricing.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1")
+    return HTMLResponse(ui.reskin("precios", "Precios", page, subtitle="Precios por día, hora y promociones",
+                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin"))
 
 
 @app.post("/api/panel/precio")
@@ -2748,13 +2760,15 @@ async def panel_precio_del(request: Request):
 
 @app.get("/panel/festivos", response_class=HTMLResponse)
 async def panel_festivos_page(request: Request):
-    from api import auth, holidays
+    from api import auth, holidays, ui
     user = auth.current_user(request)
     if not user:
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
-    return HTMLResponse(holidays.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1"))
+    page = holidays.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1")
+    return HTMLResponse(ui.reskin("festivos", "Festivos", page, subtitle="Días de cierre del club",
+                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin"))
 
 
 @app.post("/api/panel/festivo")
