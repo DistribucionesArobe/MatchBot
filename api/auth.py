@@ -120,8 +120,11 @@ def current_user(request) -> dict | None:
     return parse_token(token)
 
 
+ROLES = ("staff", "caja", "superadmin")
+
+
 def create_user(username: str, password: str, name: str, role: str = "staff"):
-    role = role if role in ("staff", "superadmin") else "staff"
+    role = role if role in ROLES else "staff"
     execute("""
         INSERT INTO panel_users (username, password_hash, name, role)
         VALUES (%s, %s, %s, %s)
@@ -147,7 +150,7 @@ def update_user(username: str, name: str = None, role: str = None, password: str
     u = (username or "").strip().lower()
     if name is not None:
         execute("UPDATE panel_users SET name=%s WHERE username=%s", [name, u])
-    if role in ("staff", "superadmin"):
+    if role in ROLES:
         execute("UPDATE panel_users SET role=%s WHERE username=%s", [role, u])
     if password:
         execute("UPDATE panel_users SET password_hash=%s WHERE username=%s",

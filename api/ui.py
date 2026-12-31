@@ -31,6 +31,29 @@ NAV = [
 # Secciones que solo ve el superadmin
 ADMIN_ONLY = {"config", "usuarios"}
 
+# Qué puede ver cada rol (None = todo menos ADMIN_ONLY)
+ROLE_ALLOWED = {
+    "caja": {"calendario", "pos", "corte"},
+}
+
+
+def allowed_keys(role):
+    """Keys de NAV visibles para el rol dado."""
+    role = (role or "staff").lower()
+    if role == "superadmin":
+        return {k for k, *_ in NAV}
+    if role in ROLE_ALLOWED:
+        return set(ROLE_ALLOWED[role])
+    # staff: todo menos admin
+    return {k for k, *_ in NAV if k not in ADMIN_ONLY}
+
+
+def can_access(role, key):
+    return key in allowed_keys(role)
+
+
+ROLE_LBL = {"superadmin": "Super admin", "staff": "Staff", "caja": "Cajero"}
+
 THEME = """
 :root{
   --navy:#17223f; --navy-2:#1e2b4d; --blue:#2563eb; --blue-d:#1d4ed8;
@@ -113,7 +136,7 @@ def _esc(s):
 
 
 def reskin(active, title, legacy_html, subtitle="", is_admin=False,
-           user="Admin", actions="", biz="Club Pádel Victoria", role="Staff", date_str=""):
+           user="Admin", actions="", biz="Club Pádel Victoria", role=None, date_str=""):
     """Envuelve una página 'legacy' (con su propio <header> verde) en el shell azul.
     Extrae su <style> y su <body>, quita el header viejo y lo mete en la barra lateral."""
     import re
@@ -134,13 +157,17 @@ def reskin(active, title, legacy_html, subtitle="", is_admin=False,
 
 
 def shell(active="", title="", subtitle="", body="", actions="",
-          is_admin=False, biz="Club Pádel Victoria", user="Admin", role="Staff",
+          is_admin=False, biz="Club Pádel Victoria", user="Admin", role=None,
           extra_css="", extra_js="", date_str=""):
+    # Rol efectivo (compat: is_admin => superadmin si no se pasó rol)
+    role_key = (role or ("superadmin" if is_admin else "staff")).lower()
+    allowed = allowed_keys(role_key)
+    role_lbl = ROLE_LBL.get(role_key, role_key.title())
     # Barra lateral
     nav_html = ""
     cur_sec = None
     for key, ic, label, href, sec in NAV:
-        if key in ADMIN_ONLY and not is_admin:
+        if key not in allowed:
             continue
         if sec != cur_sec:
             if sec:
@@ -163,7 +190,7 @@ def shell(active="", title="", subtitle="", body="", actions="",
     <div class="mb-biz"><span>{_esc(biz)}</span><span>▾</span></div>
     <nav class="mb-nav">{nav_html}</nav>
     <div class="foot">
-      <div class="u">{_esc(user)}</div><div class="r">{_esc(role)}</div>
+      <div class="u">{_esc(user)}</div><div class="r">{_esc(role_lbl)}</div>
       <a href="/panel">← Ir al calendario</a>
       <a href="/panel/logout">⎋ Cerrar sesión</a>
     </div>

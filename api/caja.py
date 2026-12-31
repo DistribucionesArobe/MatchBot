@@ -325,7 +325,7 @@ POS_CSS = """
 """
 
 
-def pos_html(msg="", ok=True, is_admin=True, user="Admin"):
+def pos_html(msg="", ok=True, is_admin=True, user="Admin", role=None):
     from api import ui
     prods = list_products()
     data = json.dumps([{"id": p["id"], "n": p["name"], "p": float(p["price"] or 0),
@@ -480,10 +480,10 @@ async function pay(forma){{
 render();
 """
     return ui.shell(active="pos", title="Caja (mostrador)", subtitle="Toca un producto para agregarlo",
-                    body=body, extra_css=POS_CSS, extra_js=js, is_admin=is_admin, user=user)
+                    body=body, extra_css=POS_CSS, extra_js=js, is_admin=is_admin, user=user, role=role)
 
 
-def corte_html(msg="", ok=True, corte=None, is_admin=True, user="Admin"):
+def corte_html(msg="", ok=True, corte=None, is_admin=True, user="Admin", role=None):
     from api import ui
     if corte:
         tot = corte.get("totals", {})
@@ -608,7 +608,7 @@ def corte_html(msg="", ok=True, corte=None, is_admin=True, user="Admin"):
     return ui.shell(active="corte", title="Corte de caja",
                     subtitle="Cierre del día y desglose por forma de pago",
                     body=body, actions=actions, is_admin=is_admin, user=user,
-                    date_str=fecha_larga, extra_js=js)
+                    date_str=fecha_larga, extra_js=js, role=role)
 
 
 CONTEO_CSS = """
@@ -621,7 +621,7 @@ CONTEO_CSS = """
 """
 
 
-def conteo_html(msg="", ok=True, is_admin=True, user="Admin"):
+def conteo_html(msg="", ok=True, is_admin=True, user="Admin", role=None):
     from api import ui
     prods = list_products()
     by_cat = {}
@@ -660,7 +660,7 @@ function dif(inp){
 """
     return ui.shell(active="conteo", title="Conteo físico",
                     subtitle="Inventario: sistema vs contado", body=body,
-                    extra_css=CONTEO_CSS, extra_js=js, is_admin=is_admin, user=user)
+                    extra_css=CONTEO_CSS, extra_js=js, is_admin=is_admin, user=user, role=role)
 
 
 PROD_CSS = """
@@ -674,7 +674,7 @@ label.fld{display:block;font-size:12px;font-weight:700;color:var(--muted);margin
 """
 
 
-def productos_html(msg="", ok=True, is_admin=True, user="Admin"):
+def productos_html(msg="", ok=True, is_admin=True, user="Admin", role=None):
     from api import ui
     prods = list_products()
     aviso = f'<div class="mb-aviso {"ok" if ok else "err"}">{_esc(msg)}</div>' if msg else ""
@@ -709,7 +709,7 @@ def productos_html(msg="", ok=True, is_admin=True, user="Admin"):
 <div class="mb-card"><h2>Catálogo ({len(prods)})</h2>{rows or '<div class="mb-muted" style="text-align:center;padding:16px">Sin productos.</div>'}</div>"""
     return ui.shell(active="productos", title="Catálogo productos",
                     subtitle="Alta, precios, entradas de stock", body=body,
-                    extra_css=PROD_CSS, is_admin=is_admin, user=user)
+                    extra_css=PROD_CSS, is_admin=is_admin, user=user, role=role)
 
 
 def get_corte(cid):

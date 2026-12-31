@@ -702,18 +702,7 @@ section.visible { display:block; }
 </style></head><body>
 <div class="sidebar">
   <div class="brand">Match<span>Bot</span> Manager</div>
-  <div class="nav-item active" data-s="calendario">📅 Calendario</div>
-  <div class="nav-item" data-s="clientes">👥 Clientes</div>
-  <div class="nav-item" data-s="premios">🎟️ Premios</div>
-  <div class="nav-item" data-s="reportes">📊 Reportes</div>
-  <div class="nav-item" data-s="torneos">🏆 Torneos</div>
-  <a class="nav-item" href="/panel/recurrentes">🔁 Fijas</a>
-  <a class="nav-item" href="/panel/pos">🛒 Caja</a>
-  <a class="nav-item" href="/panel/corte">🧾 Corte</a>
-  <a class="nav-item" href="/panel/monederos">💰 Monedero</a>
-  <a class="nav-item" href="/panel/salon">🏫 Salón</a>
-  <a class="nav-item" href="/panel/precios">💲 Precios</a>
-  <a class="nav-item" href="/panel/festivos">📅 Festivos</a>
+  %NAV_MAIN%
   %NAV_USUARIOS%
   <div class="userchip">%USERCHIP%</div>
 </div>
@@ -1329,6 +1318,7 @@ def usuarios_html() -> str:
         '<label>Contraseña<input name="password" type="password" required></label>'
         '<label>Rol<select name="role">'
         '<option value="staff">Staff (ver + recargas)</option>'
+        '<option value="caja">Cajero (solo Caja y Corte)</option>'
         '<option value="superadmin">Super admin</option></select></label> '
         '<button type="submit" class="savebtn">Guardar</button>'
         '</form><p class="hint">Si el usuario ya existe, se actualiza su contraseña y rol. '
@@ -1337,7 +1327,7 @@ def usuarios_html() -> str:
     rows = "".join(
         f'<tr><td><b>{_esc(u["name"] or u["username"])}</b></td>'
         f'<td>{_esc(u["username"])}</td>'
-        f'<td>{"👑 Super admin" if u["role"] == "superadmin" else "👔 Staff"}</td>'
+        f'<td>{"👑 Super admin" if u["role"]=="superadmin" else ("🧾 Cajero" if u["role"]=="caja" else "👔 Staff")}</td>'
         f'<td>{"✅ Activo" if u["active"] else "⛔ Inactivo"}</td></tr>'
         for u in users)
     tabla = ('<table class="tbl"><tr><th>Nombre</th><th>Usuario</th>'
@@ -1358,7 +1348,7 @@ def usuarios_page_html(msg: str = "", ok: bool = True) -> str:
     for u in users:
         un = _esc(u["username"]); nm = _esc(u["name"] or u["username"])
         rol = u["role"]
-        rol_lbl = "👑 Super admin" if rol == "superadmin" else "👔 Staff"
+        rol_lbl = {"superadmin": "👑 Super admin", "caja": "🧾 Cajero"}.get(rol, "👔 Staff")
         estado = ('<span class="pill ok">✅ Activo</span>' if u["active"]
                   else '<span class="pill off">⛔ Inactivo</span>')
         if u["active"]:
@@ -1419,6 +1409,7 @@ input,select{{width:100%;font-size:16px;padding:12px;border:1.5px solid var(--li
     <label class="fld">Rol</label>
     <select id="f_role" name="role">
       <option value="staff">👔 Staff (ver + recargas)</option>
+      <option value="caja">🧾 Cajero (solo Calendario, Caja y Corte)</option>
       <option value="superadmin">👑 Super admin</option>
     </select>
     <button class="btn" type="submit">Guardar usuario</button>
@@ -1481,6 +1472,27 @@ async def render_panel(playtomic, date_str: str = None, user: dict = None) -> st
         label = "Hoy · " + label
 
     is_super = bool(user and user.get("role") == "superadmin")
+    role = (user or {}).get("role") or "staff"
+    # Menú principal según rol. Cajero: solo Calendario, Caja, Corte.
+    _all_main = [
+        ('<div class="nav-item active" data-s="calendario">📅 Calendario</div>', "calendario"),
+        ('<div class="nav-item" data-s="clientes">👥 Clientes</div>', "clientes"),
+        ('<div class="nav-item" data-s="premios">🎟️ Premios</div>', "premios"),
+        ('<div class="nav-item" data-s="reportes">📊 Reportes</div>', "reportes"),
+        ('<div class="nav-item" data-s="torneos">🏆 Torneos</div>', "torneos"),
+        ('<a class="nav-item" href="/panel/recurrentes">🔁 Fijas</a>', "fijas"),
+        ('<a class="nav-item" href="/panel/pos">🛒 Caja</a>', "pos"),
+        ('<a class="nav-item" href="/panel/corte">🧾 Corte</a>', "corte"),
+        ('<a class="nav-item" href="/panel/monederos">💰 Monedero</a>', "monederos"),
+        ('<a class="nav-item" href="/panel/salon">🏫 Salón</a>', "salon"),
+        ('<a class="nav-item" href="/panel/precios">💲 Precios</a>', "precios"),
+        ('<a class="nav-item" href="/panel/festivos">📅 Festivos</a>', "festivos"),
+    ]
+    CAJA_OK = {"calendario", "pos", "corte"}
+    if role == "caja":
+        nav_main = "".join(h for h, k in _all_main if k in CAJA_OK)
+    else:
+        nav_main = "".join(h for h, k in _all_main)
     nav_usuarios = ('<a class="nav-item" href="/panel/config">⚙️ Configuración</a>'
                     '<a class="nav-item" href="/panel/usuarios">👤 Usuarios</a>'
                     if is_super else "")
@@ -1498,6 +1510,7 @@ async def render_panel(playtomic, date_str: str = None, user: dict = None) -> st
         .replace("%COURT_CHECKS%", "".join(
             f'<label class="cc"><input type="checkbox" name="courts" value="{_esc(c)}"><span>{_esc(c)}</span></label>'
             for c in courts))
+        .replace("%NAV_MAIN%", nav_main)
         .replace("%NAV_USUARIOS%", nav_usuarios)
         .replace("%USERCHIP%", userchip)
         .replace("%TORNEOS%", torneos_html())

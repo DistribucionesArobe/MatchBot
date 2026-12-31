@@ -2238,9 +2238,13 @@ async def panel_monederos_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
+    from api import ui as _ui
+    if not _ui.can_access(user.get("role"), "monederos"):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel", status_code=302)
     page = wallet.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1")
     return HTMLResponse(ui.reskin("monederos", "Monederos", page, subtitle="Saldos, recargas y vencimientos",
-                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin"))
+                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin", role=user.get("role")))
 
 
 @app.get("/panel/pos", response_class=HTMLResponse)
@@ -2253,7 +2257,7 @@ async def panel_pos_page(request: Request):
     qs = request.query_params
     return HTMLResponse(caja.pos_html(qs.get("msg", ""), qs.get("ok", "1") == "1",
                                       is_admin=(user.get("role") == "superadmin"),
-                                      user=user.get("name") or "Admin"))
+                                      user=user.get("name") or "Admin", role=user.get("role")))
 
 
 @app.get("/api/panel/wallet/saldo")
@@ -2316,9 +2320,13 @@ async def panel_productos_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
+    from api import ui as _ui
+    if not _ui.can_access(user.get("role"), "productos"):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel", status_code=302)
     return HTMLResponse(caja.productos_html(qs.get("msg", ""), qs.get("ok", "1") == "1",
                                             is_admin=(user.get("role") == "superadmin"),
-                                            user=user.get("name") or "Admin"))
+                                            user=user.get("name") or "Admin", role=user.get("role")))
 
 
 @app.post("/api/panel/productos/add")
@@ -2365,9 +2373,13 @@ async def panel_conteo_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
+    from api import ui as _ui
+    if not _ui.can_access(user.get("role"), "conteo"):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel", status_code=302)
     return HTMLResponse(caja.conteo_html(qs.get("msg", ""), qs.get("ok", "1") == "1",
                                          is_admin=(user.get("role") == "superadmin"),
-                                         user=user.get("name") or "Admin"))
+                                         user=user.get("name") or "Admin", role=user.get("role")))
 
 
 @app.post("/api/panel/conteo")
@@ -2419,7 +2431,7 @@ async def panel_corte_page(request: Request):
             corte = None
     is_admin = (user.get("role") == "superadmin")
     return HTMLResponse(caja.corte_html(qs.get("msg", ""), qs.get("ok", "1") == "1", corte,
-                                        is_admin=is_admin, user=user.get("name") or "Admin"))
+                                        is_admin=is_admin, user=user.get("name") or "Admin", role=user.get("role")))
 
 
 @app.post("/api/panel/corte/cerrar")
@@ -2585,9 +2597,13 @@ async def panel_salon_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
+    from api import ui as _ui
+    if not _ui.can_access(user.get("role"), "salon"):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel", status_code=302)
     page = salon.panel_html(qs.get("msg", ""), qs.get("ok", "1") == "1")
     return HTMLResponse(ui.reskin("salon", "Salón / clases", page, subtitle="Profesores, alumnos y cobros",
-                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin"))
+                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin", role=user.get("role")))
 
 
 @app.post("/api/panel/salon/maestro")
@@ -2718,7 +2734,7 @@ async def panel_usuarios_page(request: Request):
     from api import ui
     page = panel.usuarios_page_html(qs.get("msg", ""), qs.get("ok", "1") == "1")
     return HTMLResponse(ui.reskin("usuarios", "Usuarios", page, subtitle="Altas, roles y accesos del panel",
-                                  is_admin=True, user=user.get("name") or "Admin"))
+                                  is_admin=True, user=user.get("name") or "Admin", role=user.get("role")))
 
 
 @app.get("/panel/config", response_class=HTMLResponse)
@@ -2734,7 +2750,7 @@ async def panel_config_page(request: Request):
     from api import ui
     return HTMLResponse(ui.reskin("config", "Configuración", panel.config_page_html(),
                                   subtitle="Horarios, canchas, paquetes y POS",
-                                  is_admin=True, user=user.get("name") or "Admin"))
+                                  is_admin=True, user=user.get("name") or "Admin", role=user.get("role")))
 
 
 @app.get("/panel/precios", response_class=HTMLResponse)
@@ -2745,9 +2761,13 @@ async def panel_precios_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
+    from api import ui as _ui
+    if not _ui.can_access(user.get("role"), "precios"):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel", status_code=302)
     page = pricing.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1")
     return HTMLResponse(ui.reskin("precios", "Precios", page, subtitle="Precios por día, hora y promociones",
-                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin"))
+                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin", role=user.get("role")))
 
 
 @app.post("/api/panel/precio")
@@ -2793,9 +2813,13 @@ async def panel_festivos_page(request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/panel/login", status_code=302)
     qs = request.query_params
+    from api import ui as _ui
+    if not _ui.can_access(user.get("role"), "festivos"):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/panel", status_code=302)
     page = holidays.page_html(qs.get("msg", ""), qs.get("ok", "1") == "1")
     return HTMLResponse(ui.reskin("festivos", "Festivos", page, subtitle="Días de cierre del club",
-                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin"))
+                                  is_admin=(user.get("role") == "superadmin"), user=user.get("name") or "Admin", role=user.get("role")))
 
 
 @app.post("/api/panel/festivo")
